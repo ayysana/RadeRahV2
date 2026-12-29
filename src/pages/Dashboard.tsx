@@ -1,0 +1,350 @@
+import { useState } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
+import { getCat, getMajor, coursePath, type SpecialCourse } from "../lib/courses";
+import { fa, jDate, money, num } from "../lib/data";
+import { useStore, type WalletTx } from "../lib/store";
+import {
+  IcArrow, IcBolt, IcCap, IcCard, IcChart, IcCheck, IcCog, IcDownload,
+  IcMsg, IcOut, IcPlus, IcShield, IcTarget, IcWallet, Modal, Stars,
+} from "../lib/ui";
+
+type Tab = "overview" | "courses" | "wallet" | "reviews" | "settings";
+
+const TABS: { id: Tab; label: string; ic: React.ReactNode }[] = [
+  { id: "overview", label: "نمای کلی", ic: <IcChart className="h-5 w-5" /> },
+  { id: "courses", label: "دوره‌های من", ic: <IcCap className="h-5 w-5" /> },
+  { id: "wallet", label: "کیف پول", ic: <IcWallet className="h-5 w-5" /> },
+  { id: "reviews", label: "نظرات من", ic: <IcMsg className="h-5 w-5" /> },
+  { id: "settings", label: "تنظیمات", ic: <IcTarget className="h-5 w-5" /> },
+];
+
+const PRESETS = [200_000, 500_000, 1_000_000, 2_000_000];
+
+/* آیکون نمایشی هر دوره */
+const CourseIcon = ({ c }: { c: SpecialCourse }) =>
+  c.art === "propulsion" ? <IcCog className="h-6 w-6" /> : <IcBolt className="h-6 w-6" />;
+
+export default function Dashboard() {
+  const { state, user, logout, addFunds, setProfile, toast } = useStore();
+  const nav = useNavigate();
+  const [tab, setTab] = useState<Tab>("overview");
+  const [fundOpen, setFundOpen] = useState(false);
+  const [amount, setAmount] = useState(500_000);
+  const [custom, setCustom] = useState("");
+  const [paying, setPaying] = useState(false);
+  const [pName, setPName] = useState("");
+  const [pEmail, setPEmail] = useState("");
+
+  if (!user) return <Navigate to="/login" replace />;
+  const name = pName || user.name;
+  const email = pEmail || user.email;
+
+  const myCourses = state.courses.filter((c) => user.enrolled.includes(c.id));
+  const myReviews = state.reviews.filter((r) => r.userId === user.id);
+
+  const pay = () => {
+    const val = custom ? parseInt(custom.replace(/[^\d]/g, ""), 10) : amount;
+    if (!val || val < 10_000) { toast("حداقل مبلغ شارژ ۱۰ هزار تومان است.", "err"); return; }
+    setPaying(true);
+    setTimeout(() => {
+      addFunds(val);
+      setPaying(false);
+      setFundOpen(false);
+      setCustom("");
+    }, 1300);
+  };
+
+  const saveProfile = () => {
+    if (name.trim().length < 3) { toast("نام کوتاه است.", "err"); return; }
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) { toast("ایمیل معتبر نیست.", "err"); return; }
+    setProfile(name.trim(), email.trim());
+  };
+
+  const stat = (label: string, value: string, accent: string) => (
+    <div className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
+      <p className="text-xs font-bold text-slate-500">{label}</p>
+      <p className={`mt-1.5 font-display text-3xl ${accent}`}>{value}</p>
+    </div>
+  );
+
+  return (
+    <section className="mx-auto min-h-screen max-w-7xl px-4 pb-24 pt-24 sm:px-6">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl text-slate-50 sm:text-4xl">داشبورد {user.name}</h1>
+          <p className="mt-1 text-sm text-slate-500">عضویت از {jDate(user.joined)} · خوشحالیم که اینجایی 👋</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => setFundOpen(true)} className="btn-saff"><IcPlus className="h-4 w-4" /> شارژ کیف پول</button>
+          <button onClick={() => { logout(); nav("/"); }} className="btn-ghost"><IcOut className="h-4 w-4" /> خروج</button>
+        </div>
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
+        {/* سایدبار */}
+        <aside className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`flex shrink-0 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm font-bold transition ${
+                tab === t.id ? "border-turq/60 bg-turq/10 text-turq" : "border-slate-800 bg-ink2/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+              }`}
+            >
+              {t.ic}
+              {t.label}
+            </button>
+          ))}
+        </aside>
+
+        {/* محتوا */}
+        <div>
+          {tab === "overview" && (
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {stat("موجودی کیف پول", money(user.balance), "text-saff")}
+                {stat("دوره‌های من", fa(myCourses.length), "text-turq")}
+                {stat("نظرات ثبت‌شده", fa(myReviews.length), "text-turq")}
+                {stat("دوره‌های فعال سایت", fa(state.courses.length), "text-coral")}
+              </div>
+
+              {/* دوره‌های من */}
+              <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="font-display text-xl text-slate-100">دوره‌های ثبت‌نام‌شدهٔ من</h2>
+                  <button onClick={() => setTab("courses")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">همهٔ دوره‌های من ←</button>
+                </div>
+                {myCourses.length === 0 ? (
+                  <p className="rounded-lg bg-ink p-5 text-sm leading-7 text-slate-500">
+                    هنوز در دوره‌ای ثبت‌نام نکرده‌ای.{" "}
+                    <Link to="/courses" className="font-black text-saff">دوره‌های فعال را ببین ←</Link>
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {myCourses.slice(0, 3).map((c) => {
+                      const major = getMajor(c.majorId);
+                      const cat = getCat(major, c.catId);
+                      return (
+                        <div key={c.id} className="flex items-center gap-4 rounded-lg bg-ink p-4">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-turq/10 text-turq">
+                            <CourseIcon c={c} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <Link to={coursePath(c)} className="block truncate text-sm font-black text-slate-100 transition hover:text-turq">
+                              {c.title}
+                            </Link>
+                            <p className="mt-0.5 text-[11px] text-slate-500">{major?.title} / {cat?.title} · {fa(c.hours)} ساعت</p>
+                          </div>
+                          {c.link && (
+                            <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq shrink-0 justify-center px-4 py-2 text-xs">
+                              ورود به کلاس
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {/* دسترسی سریع */}
+                <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+                  <h2 className="font-display text-xl text-slate-100">دسترسی سریع</h2>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <Link to="/courses" className="group flex items-center gap-3 rounded-lg bg-ink p-4 transition hover:border-turq/40 border border-slate-800">
+                      <IcCap className="h-5 w-5 text-turq" />
+                      <span className="text-sm font-bold text-slate-200 transition group-hover:text-turq">دوره‌های تخصصی</span>
+                    </Link>
+                    <Link to="/learn/files" className="group flex items-center gap-3 rounded-lg bg-ink p-4 transition hover:border-turq/40 border border-slate-800">
+                      <IcDownload className="h-5 w-5 text-turq" />
+                      <span className="text-sm font-bold text-slate-200 transition group-hover:text-turq">فایل‌های آموزشی</span>
+                    </Link>
+                    <Link to="/learn/articles" className="group flex items-center gap-3 rounded-lg bg-ink p-4 transition hover:border-turq/40 border border-slate-800">
+                      <IcMsg className="h-5 w-5 text-turq" />
+                      <span className="text-sm font-bold text-slate-200 transition group-hover:text-turq">مقالات آموزشی</span>
+                    </Link>
+                    <Link to="/auto" className="group flex items-center gap-3 rounded-lg bg-ink p-4 transition hover:border-turq/40 border border-slate-800">
+                      <IcShield className="h-5 w-5 text-turq" />
+                      <span className="text-sm font-bold text-slate-200 transition group-hover:text-turq">دوره‌های خودرو</span>
+                    </Link>
+                  </div>
+                </div>
+
+                {/* آخرین تراکنش‌ها */}
+                <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="font-display text-xl text-slate-100">آخرین تراکنش‌ها</h2>
+                    <button onClick={() => setTab("wallet")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">کیف پول ←</button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {user.history.slice(0, 3).map((h) => <TxRow key={h.id} h={h} />)}
+                    {user.history.length === 0 && <p className="text-sm text-slate-500">تراکنشی نداری.</p>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "courses" && (
+            <div className="space-y-4">
+              {myCourses.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-700 p-14 text-center">
+                  <p className="font-display text-2xl text-slate-300">هنوز در دوره‌ای ثبت‌نام نکرده‌ای</p>
+                  <p className="mt-2 text-sm text-slate-500">
+                    دو دورهٔ تخصصی خودرو با مدرک معتبر ایران‌خودرو هم‌اکنون ثبت‌نام باز دارند.
+                  </p>
+                  <Link to="/courses" className="btn-saff mt-5">دیدن دوره‌های فعال</Link>
+                </div>
+              ) : (
+                myCourses.map((c) => {
+                  const major = getMajor(c.majorId);
+                  const cat = getCat(major, c.catId);
+                  return (
+                    <div key={c.id} className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-5 sm:flex-row sm:items-center">
+                      <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-turq/10 text-turq">
+                        <CourseIcon c={c} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-display text-xl text-slate-100">{c.title}</h3>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {major?.title} / {cat?.title} · {fa(c.hours)} ساعت · مدرس: {c.instructor}
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          <span className="rounded-full bg-turq/12 px-2.5 py-1 text-[10px] font-black text-turq">{c.certificate}</span>
+                          <span className="rounded-full bg-saff/12 px-2.5 py-1 text-[10px] font-black text-saff">{c.provider}</span>
+                          <span className="rounded-full bg-ink px-2.5 py-1 text-[10px] font-bold text-slate-400">پلتفرم: {c.platform}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        {c.link && (
+                          <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq justify-center text-sm">
+                            ورود به کلاس
+                          </a>
+                        )}
+                        <Link to={coursePath(c)} className="btn-ghost text-sm">صفحهٔ دوره</Link>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {tab === "wallet" && (
+            <div className="space-y-6">
+              <div className="relative overflow-hidden rounded-2xl border border-saff/30 bg-gradient-to-l from-pine/80 to-ink2 p-7">
+                <div className="pointer-events-none absolute -left-10 -top-10 h-40 w-40 rounded-full bg-saff/10 blur-2xl" />
+                <p className="text-sm font-bold text-slate-400">موجودی فعلی کیف پول</p>
+                <p className="mt-2 font-display text-5xl text-saff">{money(user.balance)}</p>
+                <button onClick={() => setFundOpen(true)} className="btn-saff mt-5"><IcCard className="h-5 w-5" /> شارژ از درگاه بانکی</button>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+                <h3 className="font-display text-xl text-slate-100">تاریخچهٔ تراکنش‌ها</h3>
+                <div className="mt-4 divide-y divide-slate-800">
+                  {user.history.map((h) => <TxRow key={h.id} h={h} big />)}
+                  {user.history.length === 0 && <p className="py-4 text-sm text-slate-500">تراکنشی ثبت نشده.</p>}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "reviews" && (
+            <div className="space-y-4">
+              {myReviews.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-700 p-14 text-center text-slate-500">
+                  هنوز نظری ثبت نکرده‌ای؛ بعد از شرکت در دوره‌ها، نظرت به بقیه کمک می‌کند.
+                </div>
+              ) : (
+                myReviews.map((r) => {
+                  const target = state.courses.find((c) => c.id === r.targetId)?.title ?? "دورهٔ حذف‌شده";
+                  return (
+                    <div key={r.id} className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-black text-slate-100">{target}</p>
+                        <div className="flex items-center gap-3">
+                          <Stars value={r.rating} size="w-3.5 h-3.5" />
+                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${r.approved ? "bg-turq/12 text-turq" : "bg-saff/12 text-saff"}`}>
+                            {r.approved ? "منتشرشده" : "در انتظار تأیید"}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="mt-2 text-sm leading-7 text-slate-400">{r.comment}</p>
+                      <p className="mt-2 text-[11px] text-slate-600">{jDate(r.date)}</p>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {tab === "settings" && (
+            <div className="max-w-lg space-y-4">
+              <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+                <h2 className="font-display text-xl text-slate-100">اطلاعات حساب</h2>
+                <div className="mt-4 space-y-4">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-bold text-slate-400">نام و نام خانوادگی</span>
+                    <input value={name} onChange={(e) => setPName(e.target.value)} className="inp" />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-bold text-slate-400">ایمیل</span>
+                    <input value={email} onChange={(e) => setPEmail(e.target.value)} className="inp" dir="ltr" />
+                  </label>
+                  <button onClick={saveProfile} className="btn-turq"><IcCheck className="h-4 w-4" /> ذخیرهٔ تغییرات</button>
+                </div>
+              </div>
+              <div className="rounded-xl border border-coral/30 bg-coral/5 p-6">
+                <h2 className="font-display text-xl text-coral">خروج از حساب</h2>
+                <p className="mt-2 text-sm text-slate-400">دوره‌ها و کیف پولت حفظ می‌شود؛ هر وقت خواستی برگرد.</p>
+                <button onClick={() => { logout(); nav("/"); }} className="btn-ghost mt-4 border-coral/40 text-coral hover:border-coral" >
+                  <IcOut className="h-4 w-4" /> خروج
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* مودال شارژ کیف پول */}
+      <Modal open={fundOpen} onClose={() => !paying && setFundOpen(false)} title="شارژ کیف پول">
+        <div className="grid grid-cols-2 gap-2.5">
+          {PRESETS.map((p) => (
+            <button
+              key={p}
+              onClick={() => { setAmount(p); setCustom(""); }}
+              className={`cursor-pointer rounded-lg border px-3 py-3 text-sm font-black transition ${
+                !custom && amount === p ? "border-saff bg-saff/12 text-saff" : "border-slate-700 text-slate-300 hover:border-slate-500"
+              }`}
+            >
+              {num(p)} تومان
+            </button>
+          ))}
+        </div>
+        <label className="mt-4 block">
+          <span className="mb-1.5 block text-xs font-bold text-slate-400">یا مبلغ دلخواه (تومان)</span>
+          <input value={custom} onChange={(e) => setCustom(e.target.value)} className="inp" dir="ltr" placeholder="مثلاً 750000" inputMode="numeric" />
+        </label>
+        <button onClick={pay} disabled={paying} className="btn-saff mt-5 w-full justify-center py-3 disabled:cursor-wait disabled:opacity-70">
+          {paying ? "در حال اتصال به درگاه بانک…" : <><IcCard className="h-5 w-5" /> پرداخت امن</>}
+        </button>
+        <p className="mt-3 text-center text-[11px] text-slate-600">پرداخت آزمایشی (دمو) — هیچ پول واقعی جابه‌جا نمی‌شود.</p>
+      </Modal>
+    </section>
+  );
+}
+
+function TxRow({ h, big = false }: { h: WalletTx; big?: boolean }) {
+  const plus = h.amount > 0;
+  return (
+    <div className={`flex items-center justify-between gap-3 ${big ? "py-3.5" : "py-2"}`}>
+      <div>
+        <p className={`font-bold text-slate-200 ${big ? "text-sm" : "text-xs"}`}>{h.title}</p>
+        <p className="text-[11px] text-slate-600">{jDate(h.date)}</p>
+      </div>
+      <span className={`shrink-0 font-display text-lg ${plus ? "text-turq" : "text-coral"}`}>
+        {plus ? "+" : "−"}{money(Math.abs(h.amount))}
+      </span>
+    </div>
+  );
+}

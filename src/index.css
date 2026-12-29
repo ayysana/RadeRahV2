@@ -1,0 +1,494 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0b1826;
+  --color-ink2: #0e2130;
+  --color-deep: #0e2a33;
+  --color-pine: #123a42;
+  --color-turq: #2cc9bc;
+  --color-turqd: #128a7f;
+  --color-saff: #f2a93b;
+  --color-saffd: #c97f12;
+  --color-coral: #e4573d;
+  --color-paper: #f1f5f3;
+  --color-mist: #dfe9e5;
+  --color-cream: #f4f0e7;
+  --color-inkp: #172536;
+  --font-display: "Lalezar", "Vazirmatn", serif;
+  --font-sans: "Vazirmatn", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-ink text-slate-200 font-sans antialiased;
+    text-align: right;
+  }
+  ::selection {
+    background: var(--color-saff);
+    color: var(--color-ink);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--color-ink);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #1d3a4a;
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-turqd);
+  }
+}
+
+@layer components {
+  .font-display {
+    font-family: var(--font-display);
+  }
+  .inp {
+    @apply w-full rounded-lg border border-slate-600/60 bg-ink2/80 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-turq focus:ring-2 focus:ring-turq/30;
+  }
+  .inp-light {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-turqd focus:ring-2 focus:ring-turq/30;
+  }
+  .btn-saff {
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-lg bg-saff px-5 py-2.5 text-sm font-bold text-ink transition hover:-translate-y-0.5 hover:bg-amber-400 hover:shadow-lg hover:shadow-saff/25 active:translate-y-0;
+  }
+  .btn-turq {
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-lg bg-turq px-5 py-2.5 text-sm font-bold text-ink transition hover:-translate-y-0.5 hover:bg-teal-300 hover:shadow-lg hover:shadow-turq/25 active:translate-y-0;
+  }
+  .btn-ghost {
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-500/60 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-turq hover:text-turq;
+  }
+  .card-hover {
+    @apply transition-all duration-300 hover:-translate-y-1.5 hover:shadow-2xl hover:shadow-black/40;
+  }
+}
+
+/* ---------- noise overlay ---------- */
+.noise::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+}
+
+/* ---------- dotted grid for dark sections ---------- */
+.dotgrid {
+  background-image: radial-gradient(rgba(44, 201, 188, 0.14) 1px, transparent 1.5px);
+  background-size: 26px 26px;
+}
+.dotgrid-light {
+  background-image: radial-gradient(rgba(18, 58, 66, 0.12) 1px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
+/* ---------- page enter ---------- */
+@keyframes pageIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.page-in {
+  animation: pageIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ---------- scroll reveal ---------- */
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.reveal.on {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- title letters ---------- */
+@keyframes letterIn {
+  from {
+    opacity: 0;
+    transform: translateY(0.6em) rotate(4deg);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+.letter-in {
+  display: inline-block;
+  animation: letterIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ---------- countdown tick ---------- */
+@keyframes tickPop {
+  0% {
+    transform: translateY(-35%);
+    opacity: 0;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+.tick-pop {
+  animation: tickPop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- ticker marquee ---------- */
+@keyframes tickerMove {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(50%);
+  }
+}
+.ticker-track {
+  animation: tickerMove 38s linear infinite;
+}
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
+/* ---------- live pulse ---------- */
+@keyframes pulseDot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(228, 87, 61, 0.55);
+  }
+  60% {
+    box-shadow: 0 0 0 9px rgba(228, 87, 61, 0);
+  }
+}
+.live-dot {
+  animation: pulseDot 1.6s ease-out infinite;
+}
+
+/* ---------- floating ---------- */
+@keyframes floatY {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+.floaty {
+  animation: floatY 5s ease-in-out infinite;
+}
+
+/* ---------- dashed path drawing ---------- */
+@keyframes dashMove {
+  to {
+    stroke-dashoffset: -260;
+  }
+}
+.dash-anim {
+  stroke-dasharray: 2 10;
+  animation: dashMove 14s linear infinite;
+}
+
+/* ---------- soft glow behind countdown ---------- */
+@keyframes glowBreath {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.12);
+  }
+}
+.glow-breath {
+  animation: glowBreath 6s ease-in-out infinite;
+}
+
+/* ---------- shimmer on price tags ---------- */
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.shimmer {
+  background-size: 200% 100%;
+  animation: shimmer 3.2s linear infinite;
+}
+
+/* ================= کاغذ مطالعهٔ مقاله =================
+   قالب روشن الهام‌گرفته از قالب تحریریهٔ مقاله‌های رَدِ راه:
+   زمینهٔ کرم، متن جوهرِ تیره، لهجهٔ فیروزه‌ای/طلایی. */
+.paper {
+  background: var(--color-cream);
+  color: var(--color-inkp);
+}
+
+/* ---------- تایپوگرافی متن مقاله (Markdown) ---------- */
+.rr-prose {
+  font-size: 1.0625rem;
+  line-height: 2.15;
+  overflow-wrap: anywhere;
+}
+.rr-prose > :first-child {
+  margin-top: 0;
+}
+.rr-prose p {
+  margin: 0 0 1.15rem;
+}
+.rr-prose strong {
+  font-weight: 800;
+}
+.rr-prose a {
+  color: #00696a;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  transition: color 0.2s;
+}
+.rr-prose a:hover {
+  color: var(--color-saffd);
+}
+.rr-prose code {
+  background: rgba(23, 37, 54, 0.08);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 0.88em;
+  direction: ltr;
+  unicode-bidi: embed;
+}
+.rr-prose h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.6vw, 1.65rem);
+  line-height: 1.6;
+  margin: 2.5rem 0 0.6rem;
+  color: var(--color-inkp);
+  scroll-margin-top: 6.5rem;
+}
+.rr-prose h3 {
+  font-size: 1.1rem;
+  font-weight: 900;
+  margin: 1.8rem 0 0.4rem;
+  scroll-margin-top: 6.5rem;
+}
+.rr-prose blockquote {
+  background: #e8f5f2;
+  border-right: 4px solid var(--color-turqd);
+  border-radius: 12px 0 0 12px;
+  padding: 0.3rem 1.1rem;
+  margin: 1.5rem 0;
+}
+.rr-prose blockquote p {
+  margin: 0.45rem 0;
+}
+.rr-prose ul,
+.rr-prose ol {
+  margin: 0.4rem 0 1.3rem;
+}
+.rr-prose ul {
+  list-style: none;
+  padding-right: 0.4rem;
+}
+.rr-prose ul li {
+  position: relative;
+  padding-right: 1.05rem;
+  margin-bottom: 0.5rem;
+}
+.rr-prose ul li::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0.88em;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--color-saffd);
+}
+.rr-prose ol {
+  list-style: persian;
+  padding-right: 1.6rem;
+}
+.rr-prose ol li {
+  margin-bottom: 0.5rem;
+}
+.rr-prose figure {
+  margin: 1.8rem 0;
+}
+.rr-prose figure img,
+.rr-prose figure svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(23, 37, 54, 0.12);
+}
+.rr-prose figcaption {
+  margin: 0.65rem auto 0;
+  border-right: 3px solid var(--color-saffd);
+  padding-right: 0.8rem;
+  font-size: 0.9rem;
+  line-height: 1.95;
+  color: #435362;
+}
+.rr-prose .rr-formula {
+  background: #fff;
+  border: 1px solid rgba(201, 127, 18, 0.45);
+  border-radius: 12px;
+  padding: 0.85rem 1.1rem;
+  margin: 1.6rem 0;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.02rem;
+}
+.rr-prose .rr-note {
+  background: #fff;
+  border-right: 4px solid var(--color-saffd);
+  border-radius: 12px 0 0 12px;
+  padding: 0.75rem 1.1rem;
+  margin: 1.6rem 0;
+}
+.rr-prose .rr-widget {
+  margin: 1.7rem 0;
+}
+.rr-prose pre {
+  background: var(--color-inkp);
+  color: #e7eef2;
+  border-radius: 12px;
+  padding: 1rem 1.2rem;
+  overflow-x: auto;
+  direction: ltr;
+  text-align: left;
+  font-size: 0.85rem;
+  line-height: 1.8;
+  margin: 1.4rem 0;
+}
+.rr-prose .rr-table-wrap {
+  overflow-x: auto;
+  margin: 1.4rem 0;
+}
+.rr-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+  background: #fff;
+}
+.rr-prose th,
+.rr-prose td {
+  border: 1px solid rgba(23, 37, 54, 0.15);
+  padding: 0.55rem 0.8rem;
+  text-align: right;
+}
+.rr-prose th {
+  background: rgba(201, 127, 18, 0.14);
+  font-weight: 800;
+}
+
+/* ---------- حالت تیرهٔ متن مقاله (صفحهٔ جزئیات در تم تیرهٔ سایت) ---------- */
+.rr-prose.rr-prose-dark a {
+  color: var(--color-turq);
+}
+.rr-prose.rr-prose-dark a:hover {
+  color: var(--color-saff);
+}
+.rr-prose.rr-prose-dark code {
+  background: rgba(255, 255, 255, 0.08);
+}
+.rr-prose.rr-prose-dark h2,
+.rr-prose.rr-prose-dark h3 {
+  color: #f1f5f9;
+}
+.rr-prose.rr-prose-dark blockquote {
+  background: rgba(44, 201, 188, 0.07);
+  border-right-color: var(--color-turq);
+}
+.rr-prose.rr-prose-dark figure img,
+.rr-prose.rr-prose-dark figure svg {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.rr-prose.rr-prose-dark figcaption {
+  color: #94a3b8;
+  border-right-color: var(--color-saff);
+}
+.rr-prose.rr-prose-dark ul li::before {
+  background: var(--color-saff);
+}
+.rr-prose.rr-prose-dark .rr-formula {
+  background: var(--color-ink2);
+  border-color: rgba(242, 169, 59, 0.5);
+  color: #e2e8f0;
+}
+.rr-prose.rr-prose-dark .rr-note {
+  background: var(--color-ink2);
+  border-right-color: var(--color-saff);
+}
+.rr-prose.rr-prose-dark table {
+  background: var(--color-ink2);
+}
+.rr-prose.rr-prose-dark th,
+.rr-prose.rr-prose-dark td {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.rr-prose.rr-prose-dark th {
+  background: rgba(242, 169, 59, 0.12);
+}
+.rr-prose.rr-prose-dark pre {
+  background: #071019;
+}
+
+.paper ::selection {
+  background: rgba(44, 201, 188, 0.35);
+  color: var(--color-inkp);
+}
+
+/* ---------- لغزندهٔ ویجت‌های مقاله ---------- */
+.rr-range {
+  width: 100%;
+  margin: 0.9rem 0;
+  direction: ltr;
+  accent-color: #54cfc6;
+  cursor: pointer;
+}
+.rr-range:focus-visible {
+  outline: 3px solid var(--color-saff);
+  outline-offset: 3px;
+  border-radius: 99px;
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+  .ticker-track {
+    animation: none;
+  }
+}

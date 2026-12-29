@@ -1,0 +1,46 @@
+import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import Layout from "./components/Layout";
+import { StoreProvider } from "./lib/store";
+import Home from "./pages/Home";
+import { CatPage, CoursePage, Courses, MajorPage } from "./pages/Courses";
+import Auto from "./pages/Auto";
+import { ArticleDetail, LearnArticles, LearnFiles, LearnHome } from "./pages/Learn";
+import MajorsComingSoon from "./pages/ComingSoon";
+import Contact from "./pages/Contact";
+import { Login, Signup } from "./pages/Auth";
+import Dashboard from "./pages/Dashboard";
+import Admin from "./pages/Admin";
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Layout>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            {/* ساختار درختی دوره‌های تخصصی: رشته ← شاخه ← دوره */}
+            <Route path="/courses" element={<Courses />} />
+            <Route path="/courses/:majorId" element={<MajorPage />} />
+            <Route path="/courses/:majorId/:catId" element={<CatPage />} />
+            <Route path="/courses/:majorId/:catId/:courseId" element={<CoursePage />} />
+            {/* دوره‌های تخصصی خودرو (حوزه‌های آینده) */}
+            <Route path="/auto" element={<Auto />} />
+            {/* فایل‌ها و مطالب آموزشی */}
+            <Route path="/learn" element={<LearnHome />} />
+            <Route path="/learn/files" element={<LearnFiles />} />
+            <Route path="/learn/articles" element={<LearnArticles />} />
+            <Route path="/learn/articles/:id" element={<ArticleDetail />} />
+            {/* معرفی رشته‌ها — در حال آماده‌سازی */}
+            <Route path="/seminars" element={<MajorsComingSoon />} />
+            <Route path="/contact" element={<Contact />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Layout>
+      </HashRouter>
+    </StoreProvider>
+  );
+}
