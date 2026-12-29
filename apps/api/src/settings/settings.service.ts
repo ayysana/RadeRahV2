@@ -63,7 +63,16 @@ export class SettingsService implements OnModuleDestroy {
   }
 
   /** All settings (admin view). */
-  async all(): Promise<{ key: string; group: string; label: string; isPublic: boolean; value: Prisma.JsonValue; updatedAt: Date }[]> {
+  async all(): Promise<
+    {
+      key: string;
+      group: string;
+      label: string;
+      isPublic: boolean;
+      value: Prisma.JsonValue;
+      updatedAt: Date;
+    }[]
+  > {
     const rows = await this.prisma.systemSetting.findMany({ orderBy: [{ group: "asc" }, { key: "asc" }] });
     return rows.map((r) => ({
       key: r.key,

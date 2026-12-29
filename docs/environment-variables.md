@@ -20,6 +20,21 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `CORS_MAX_AGE_SECONDS` | – | `600` | Preflight cache. |
 | `TRUST_PROXY` | – | `false` | `true` only behind nginx (client IPs from `X-Forwarded-For`). |
 | `APP_VERSION` | – | `2.0.0` | Build identifier shown by `/health` (deploy script injects the git SHA). |
+| `REDIS_URL` | ✔ | *(empty)* | Shared rate-limit counters across replicas. **Required in production**; empty → in-process fallback (development only). |
+| `COOKIE_DOMAIN` | – | *(empty)* | Registrable domain for cookies; empty = host-only. |
+| `PUBLIC_WEB_URL` | – | `http://localhost:3000` | Public base URL of the web app, used for links in e-mails (invitation). `https://` in production. |
+| `OTP_HMAC_SECRET` | ✔ | – | ≥32 chars. HMAC key for one-time passwords (only HMACs are stored). |
+| `MFA_ENCRYPTION_KEY` | ✔ | – | `openssl rand -base64 32` — encrypts TOTP secrets at rest. Must differ from `FIELD_ENCRYPTION_KEY` in production. |
+| `FIELD_ENCRYPTION_KEY` | ✔ | – | `openssl rand -base64 32` — encrypts phone/e-mail columns at rest (deterministic AES-256-GCM). |
+| `SESSION_TTL_HOURS` / `SESSION_IDLE_HOURS` / `STAFF_SESSION_TTL_HOURS` | – | `720` / `168` / `12` | Absolute / idle session lifetime (students), absolute lifetime for staff. |
+| `OTP_TTL_SECONDS` / `OTP_RESEND_COOLDOWN_SECONDS` | – | `120` / `90` | OTP validity and resend cooldown. |
+| `OTP_MAX_PER_PHONE_PER_HOUR` / `OTP_MAX_PER_IP_PER_HOUR` / `OTP_VERIFY_MAX_ATTEMPTS_PER_PHONE_PER_HOUR` | – | `5` / `20` / `10` | OTP quotas (also the per-code attempt limit). |
+| `LOGIN_MAX_FAILURES` / `LOGIN_LOCK_MINUTES` / `MFA_CHALLENGE_TTL_SECONDS` / `STAFF_INVITATION_TTL_HOURS` | – | `5` / `15` / `300` / `72` | Lockout thresholds and ticket lifetimes. |
+| `SMS_PROVIDER` | – | `console` | `console` (dev, prints to stderr) \| `mock` (tests) \| `kavenegar`. Production: `kavenegar` only. |
+| `KAVENEGAR_API_KEY` / `KAVENEGAR_OTP_TEMPLATE` | ✔ / – | *(empty)* | Kavenegar lookup (template) OTP API. |
+| `MAIL_PROVIDER` | – | `console` | `console` \| `mock` \| `smtp`. Production: `smtp` only. |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | ✔ (user, pass) | `587` / `false` | SMTP account (TLS ≥ 1.2). |
+| `MAIL_FROM` | – | `no-reply@raderah.ir` | From address. |
 
 ## Compose / infrastructure (`infra/.env.prod`)
 

@@ -173,18 +173,43 @@ lockfile:
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Unit + integration tests (coverage)
         run: npm test -w @raderah/api -- --coverage
-      - name: Development seed applies to a fresh database
+      - name: Development seed applies to a fresh database and is idempotent
         working-directory: apps/api
+        env:
+          # public test-only values (same as apps/api/.env.test): the demo student's phone is sealed at rest
+          OTP_HMAC_SECRET: local-test-only-otp-hmac-secret-0123456789abcdef
+          MFA_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+          FIELD_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
         run: |
-          npx prisma migrate reset --force --skip-generate
+          npx prisma migrate reset --force --skip-generate --skip-seed
           npx prisma db seed
-      - name: Production seed (reference content only) is idempotent
+          npx prisma db seed
+          node --input-type=module -e '
+            import pg from "pg";
+            const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+            await c.connect();
+            const n = (await c.query("select count(*)::int as n from users")).rows[0].n;
+            await c.end();
+            if (n !== 1) { console.error("demo seed must create exactly one student, found " + n); process.exit(1); }
+            console.log("demo seed idempotent: exactly one student");
+          '
+      - name: Production seed (reference content only) creates no accounts
         working-directory: apps/api
         env:
           SEED_MODE: production
         run: |
+          npx prisma migrate reset --force --skip-generate --skip-seed
           npx prisma db seed
           npx prisma db seed
+          node --input-type=module -e '
+            import pg from "pg";
+            const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+            await c.connect();
+            const n = (await c.query("select count(*)::int as n from users")).rows[0].n;
+            await c.end();
+            if (n !== 0) { console.error("production seed must never create accounts, found " + n); process.exit(1); }
+            console.log("production seed created no accounts: ok");
+          '
 
   web-tests:
     name: Web tests (Vitest)

@@ -61,6 +61,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | Phase | Modules |
 | --- | --- |
 | 0 | `config`, `prisma`, `settings`, `health`, `logging`, `common` (errors, envelopes, zod pipe, request id, crypto) |
+| 1 | `crypto` (deterministic field cipher, TOTP), `ratelimit` (Redis, local fallback), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, global guards, MFA, invitations) |
 
 Detailed per-module documentation: see `docs/api.md` (endpoints) and `docs/database.md` (schema).
 
@@ -68,12 +69,13 @@ Detailed per-module documentation: see `docs/api.md` (endpoints) and `docs/datab
 
 1. nginx terminates TLS, adds security headers, applies defense-in-depth rate limits, forwards to `api:4000` with `X-Forwarded-*`.
 2. Express (NestJS): `trust proxy` (only when `TRUST_PROXY=true`) → helmet → cookie parser → `RequestIdMiddleware` (correlation id `X-Request-Id`) → pino-http request log.
-3. Route → `ZodValidationPipe` (400 `VALIDATION_FAILED` with `{field: message}` details) → guards (auth/RBAC, later phases) → controller → service → Prisma (transactions via `PrismaService.transaction()`).
-4. `GlobalExceptionFilter` converts `ApiError`/Nest/Prisma errors into the standard error envelope; 5xx are logged with the request id, never leak internals.
-5. `enableShutdownHooks()` closes the database pool on SIGTERM (in-flight requests finish within `stop_grace_period`).
+3. Guards (global, in this order): `OriginGuard` (state-changing requests need an allow-listed `Origin`) → `AuthGuard` (session cookie → session row → user; suspended/mismatched sessions revoked; CSRF double-submit on unsafe methods; `@Kinds`/`@Roles`/`@RequirePermission`; every route is protected unless `@Public()`).
+4. Route → `ZodValidationPipe` (400 `VALIDATION_FAILED` with `{field: message}` details) → controller → service → Prisma (transactions via `PrismaService.transaction()`).
+5. `GlobalExceptionFilter` converts `ApiError`/Nest/Prisma errors into the standard error envelope; 5xx are logged with the request id, never leak internals.
+6. `enableShutdownHooks()` closes the database pool and Redis on SIGTERM (in-flight requests finish within `stop_grace_period`).
 
 ## 6. Observability
 
 - Structured JSON logs to stdout (pino; nginx `json_combined`), one line per request with `req.id`; headers, cookies, bodies and query strings are **not** logged. Health probes are excluded from request logs.
-- `GET /api/v1/health` (liveness) and `GET /api/v1/health/ready` (readiness: database) drive Docker/compose health checks.
+- `GET /api/v1/health` (liveness) and `GET /api/v1/health/ready` (readiness: database, Redis when configured) drive Docker/compose health checks.
 - `X-Request-Id` is echoed on every response so support can correlate a user report with logs.

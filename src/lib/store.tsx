@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { PrincipalDto } from "@raderah/shared";
 import { COURSES, type SpecialCourse } from "./courses";
 import { FILES, type EduFile } from "./learn";
 import { ARTICLES, type Article } from "./articles";
 import { jDate, money, uid } from "./data";
+import { ApiError } from "./api";
+import { isStaff, useAuth } from "./auth";
 
 /* ================= تایپ‌ها ================= */
 export interface WalletTx {
@@ -11,11 +14,13 @@ export interface WalletTx {
   title: string;
   amount: number; /* مثبت = شارژ، منفی = خرید */
 }
+/* رکورد محلی هر حساب (کیف پول و ثبت‌نام‌ها تا فازهای بعد در localStorage می‌مانند).
+   هویت (نام/ایمیل/نقش) همیشه از سرور می‌آید و با هر بارگذاری همگام می‌شود. */
 export interface User {
   id: string;
   name: string;
   email: string;
-  pass: string;
+  phone: string | null;
   role: "user" | "admin";
   balance: number;
   blocked?: boolean;
@@ -23,6 +28,21 @@ export interface User {
   history: WalletTx[];
   joined: number;
 }
+
+/* مشتق‌سازی رکورد نمایشی از هویت واقعی + رکورد محلی (تابع خالص — تست‌پذیر) */
+export const deriveUser = (principal: PrincipalDto | null, record: User | undefined): User | null => {
+  if (!principal) return null;
+  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", balance: 0, enrolled: [], history: [], joined: Date.now() };
+  return {
+    ...base,
+    id: principal.id,
+    name: principal.fullName,
+    email: principal.email ?? "",
+    phone: principal.phone,
+    role: isStaff(principal) ? "admin" : "user",
+    blocked: principal.status === "SUSPENDED",
+  };
+};
 export interface Review {
   id: string;
   targetId: string; /* courseId */
@@ -43,7 +63,6 @@ export interface ContactMsg {
 }
 interface State {
   users: User[];
-  currentId: string | null;
   courses: SpecialCourse[];
   files: EduFile[];
   articles: Article[];
@@ -87,30 +106,9 @@ const mergeContent = <T extends { id: string }>(
 
 /* ================= بذر داده ================= */
 const NOW = Date.now();
-const seedUsers: User[] = [
-  {
-    id: "u-admin", name: "مدیر رَدِ راه", email: "admin@raderah.ir", pass: "admin123", role: "admin",
-    balance: 0, enrolled: [], history: [], joined: NOW - 400 * 864e5,
-  },
-  {
-    id: "u-demo", name: "نگار موسوی", email: "demo@raderah.ir", pass: "demo1234", role: "user",
-    balance: 100_000, enrolled: [], history: [
-      { id: uid(), date: NOW - 20 * 864e5, title: "شارژ کیف پول", amount: 100_000 },
-      { id: uid(), date: NOW - 9 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 },
-    ],
-    joined: NOW - 60 * 864e5,
-  },
-  {
-    id: "u-3", name: "امیرحسین تهرانی", email: "amir@sample.ir", pass: "123456", role: "user",
-    balance: 50_000, enrolled: [], history: [{ id: uid(), date: NOW - 30 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 }],
-    joined: NOW - 90 * 864e5,
-  },
-  {
-    id: "u-4", name: "هانیه رضایی", email: "hanieh@sample.ir", pass: "123456", role: "user",
-    balance: 50_000, enrolled: [], history: [{ id: uid(), date: NOW - 12 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 }],
-    joined: NOW - 120 * 864e5,
-  },
-];
+
+/* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند و از دادهٔ ذخیره‌شده حذف می‌شوند */
+const LEGACY_DEMO_IDS = new Set(["u-admin", "u-demo", "u-3", "u-4"]);
 
 const seedMessages: ContactMsg[] = [
   { id: uid(), name: "رضا قاسمی", email: "reza@gmail.com", subject: "سؤال دربارهٔ دوره‌های خودرو", body: "سلام، دورهٔ سیستم پیشران خودرو روی چه ساعتی از روز برگزار می‌شود؟", date: NOW - 1 * 864e5 },
@@ -118,8 +116,7 @@ const seedMessages: ContactMsg[] = [
 ];
 
 const seedState = (): State => ({
-  users: seedUsers,
-  currentId: null,
+  users: [],
   courses: COURSES,
   files: FILES,
   articles: ARTICLES,
@@ -139,11 +136,13 @@ const load = (): State => {
       /* سازگاری با دادهٔ ذخیره‌شدهٔ نسخه‌های قبلی: آرایه‌های پرچم نبودند */
       const edited = s.editedIds ?? noFlags();
       const hidden = s.hidden ?? noFlags();
-      if (Array.isArray(s.users) && s.users.length) {
+      /* هویت دیگر در localStorage نیست؛ فقط رکوردهای حساب‌های واقعی می‌مانند */
+      const users = (Array.isArray(s.users) ? s.users : []).filter((u) => !LEGACY_DEMO_IDS.has(u.id) && typeof u.id === "string");
+      if (Array.isArray(s.courses) && s.courses.length) {
         const fresh = seedState();
         return {
           ...s,
-          users: s.users,
+          users,
           courses: mergeContent(fresh.courses, s.courses, edited.courses, hidden.courses),
           files: mergeContent(fresh.files, s.files, edited.files, hidden.files),
           articles: mergeContent(fresh.articles, s.articles, edited.articles, hidden.articles),
@@ -167,12 +166,12 @@ export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
 interface Ctx {
   state: State;
   user: User | null;
+  /* تا بارگذاری نشست اولیه تمام نشود، صفحات محافظت‌شده تصمیم نمی‌گیرند */
+  ready: boolean;
   toasts: Toast[];
   toast: (msg: string, kind?: Toast["kind"]) => void;
-  login: (email: string, pass: string) => string | null;
-  signup: (name: string, email: string, pass: string) => string | null;
   logout: () => void;
-  setProfile: (name: string, email: string) => void;
+  setProfile: (name: string, email: string) => Promise<void>;
   addFunds: (amount: number) => void;
   /* ثبت‌نام در دورهٔ فعال — ثبت‌نام نهایی از طریق پلتفرم رومیت انجام می‌شود */
   enroll: (courseId: string) => boolean;
@@ -196,6 +195,8 @@ const StoreCtx = createContext<Ctx | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(load);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const auth = useAuth();
+  const principal = auth.status === "authenticated" ? auth.user : null;
 
   useEffect(() => {
     try {
@@ -203,10 +204,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch { /* حافظه پر */ }
   }, [state]);
 
-  const user = useMemo(
-    () => state.users.find((u) => u.id === state.currentId) ?? null,
-    [state.users, state.currentId],
-  );
+  /* با هر تغییر هویت: رکورد محلی حساب واقعی ساخته/همگام می‌شود (نام و ایمیل از سرور) */
+  useEffect(() => {
+    if (!principal) return;
+    setState((s) => {
+      const existing = s.users.find((u) => u.id === principal.id);
+      if (existing && existing.name === principal.fullName && existing.email === (principal.email ?? "") && existing.phone === principal.phone && existing.role === (isStaff(principal) ? "admin" : "user")) return s;
+      return { ...s, users: [deriveUser(principal, existing)!, ...s.users.filter((u) => u.id !== principal.id)] };
+    });
+  }, [principal]);
+
+  const record = useMemo(() => (principal ? state.users.find((u) => u.id === principal.id) : undefined), [state.users, principal]);
+  const user = useMemo(() => deriveUser(principal, record), [principal, record]);
 
   const toast = (msg: string, kind: Toast["kind"] = "ok") => {
     const id = uid();
@@ -218,39 +227,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, users: s.users.map((u) => (u.id === id ? fn(u) : u)) }));
 
   const value: Ctx = {
-    state, user, toasts, toast,
-
-    login: (email, pass) => {
-      const u = state.users.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
-      if (!u) return "کاربری با این ایمیل پیدا نشد.";
-      if (u.pass !== pass) return "رمز عبور اشتباه است.";
-      if (u.blocked) return "این حساب توسط مدیریت مسدود شده است.";
-      setState((s) => ({ ...s, currentId: u.id }));
-      toast(`خوش آمدی، ${u.name} 👋`);
-      return null;
-    },
-
-    signup: (name, email, pass) => {
-      if (state.users.some((x) => x.email.toLowerCase() === email.trim().toLowerCase()))
-        return "این ایمیل قبلاً ثبت شده؛ وارد شو.";
-      const nu: User = {
-        id: uid(), name: name.trim(), email: email.trim().toLowerCase(), pass,
-        role: "user", balance: 50_000, enrolled: [], history: [], joined: Date.now(),
-      };
-      nu.history = [{ id: uid(), date: Date.now(), title: "هدیهٔ خوش‌آمدگویی رَدِ راه", amount: 50_000 }];
-      setState((s) => ({ ...s, users: [...s.users, nu], currentId: nu.id }));
-      toast("حساب ساخته شد! ۵۰ هزار تومان هدیهٔ خوش‌آمدگویی گرفتی 🎁");
-      return null;
-    },
+    state, user, ready: auth.status !== "loading", toasts, toast,
 
     logout: () => {
-      setState((s) => ({ ...s, currentId: null }));
+      void auth.logout();
       toast("از حساب خارج شدی.", "info");
     },
 
-    setProfile: (name, email) => {
-      if (user) patchUser(user.id, (u) => ({ ...u, name, email }));
-      toast("پروفایل به‌روزرسانی شد.");
+    setProfile: async (name, email) => {
+      try {
+        await auth.updateProfile({ fullName: name, email: email || undefined });
+        toast("پروفایل به‌روزرسانی شد.");
+      } catch (e) {
+        const err = e as ApiError;
+        const field = Object.values(err.fieldErrors)[0];
+        toast(field ?? err.message ?? "ذخیرهٔ پروفایل ممکن نشد.", "err");
+      }
     },
 
     addFunds: (amount) => {
@@ -405,6 +397,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
+
+/* برای آزمون‌ها: پاک‌سازی رکوردهای نمایشی قدیمی */
+export const isLegacyDemoId = (id: string): boolean => LEGACY_DEMO_IDS.has(id);
 
 export function useStore(): Ctx {
   const ctx = useContext(StoreCtx);

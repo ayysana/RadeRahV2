@@ -2,7 +2,7 @@ import { ApiErrorCode, type ApiOk, type PageMeta, type Paged } from "@raderah/sh
 import { ApiError } from "./errors.js";
 
 /** Success envelope helpers: handlers return these and the body is sent as-is. */
-export const ok = <T>(data: T, meta?: Record<string, unknown>): ApiOk<T> =>
+export const ok = <T>(data: T, meta?: PageMeta | Record<string, unknown>): ApiOk<T> =>
   meta ? { data, meta } : { data };
 
 export const paged = <T>(items: T[], meta: PageMeta): Paged<T> => ({ items, meta });

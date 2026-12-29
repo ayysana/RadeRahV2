@@ -36,10 +36,12 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks(); // SIGTERM → module destroy hooks (DB pool closes, in-flight requests finish)
 
   await app.listen(config.port, config.host);
-  logger.log(`API listening on http://${config.host}:${config.port}/${API_PREFIX}/${API_VERSION} [${config.nodeEnv}]`);
+  logger.log(
+    `API listening on http://${config.host}:${config.port}/${API_PREFIX}/${API_VERSION} [${config.nodeEnv}]`,
+  );
 }
 
 bootstrap().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.stack ?? err.message : err);
+  console.error(err instanceof Error ? (err.stack ?? err.message) : err);
   process.exit(1);
 });

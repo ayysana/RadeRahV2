@@ -25,7 +25,7 @@ const CourseIcon = ({ c }: { c: SpecialCourse }) =>
   c.art === "propulsion" ? <IcCog className="h-6 w-6" /> : <IcBolt className="h-6 w-6" />;
 
 export default function Dashboard() {
-  const { state, user, logout, addFunds, setProfile, toast } = useStore();
+  const { state, user, ready, logout, addFunds, setProfile, toast } = useStore();
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>("overview");
   const [fundOpen, setFundOpen] = useState(false);
@@ -35,6 +35,8 @@ export default function Dashboard() {
   const [pName, setPName] = useState("");
   const [pEmail, setPEmail] = useState("");
 
+  /* تا نشست اولیه بررسی شود، تصمیم نمی‌گیریم (وگرنه ریدایرکت ناخواسته رخ می‌دهد) */
+  if (!ready) return null;
   if (!user) return <Navigate to="/login" replace />;
   const name = pName || user.name;
   const email = pEmail || user.email;
@@ -57,7 +59,7 @@ export default function Dashboard() {
   const saveProfile = () => {
     if (name.trim().length < 3) { toast("نام کوتاه است.", "err"); return; }
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) { toast("ایمیل معتبر نیست.", "err"); return; }
-    setProfile(name.trim(), email.trim());
+    void setProfile(name.trim(), email.trim());
   };
 
   const stat = (label: string, value: string, accent: string) => (

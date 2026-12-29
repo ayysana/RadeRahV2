@@ -32,7 +32,14 @@ describe("health & readiness (integration, real PostgreSQL)", () => {
     app = await createTestApp();
     const res = await request(app.getHttpServer()).get("/api/v1/health/ready").expect(200);
     expect(res.body.data.status).toBe("ready");
-    expect(res.body.data.checks).toEqual([expect.objectContaining({ name: "database", status: "ok" })]);
+    expect(res.body.data.checks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "database", status: "ok" })]),
+    );
+    // Redis is a hard dependency only when configured (production always configures it)
+    if (process.env.REDIS_URL)
+      expect(res.body.data.checks).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "redis", status: "ok" })]),
+      );
   });
 
   it("GET /api/v1/health/ready is 503 when the database is unreachable (liveness stays 200)", async () => {

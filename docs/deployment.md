@@ -59,6 +59,16 @@ docker compose ... run --rm -e SEED_MODE=production migrate node --import tsx pr
 ```
 Development-only seed data is refused with `NODE_ENV=production`.
 
+### First administrator (no default password exists)
+
+```bash
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod \
+  run --rm migrate node dist/scripts/create-invitation.js --email owner@example.com --name "Name" --role SUPER_ADMIN
+```
+The command prints a **single-use link** (72 h). Open it on the server's public domain, set a password and
+enrol an authenticator app (TOTP); recovery codes are shown once. Further staff are invited from the admin
+panel. Locally: `npm run admin:invite -w @raderah/api -- --email …`. Never paste the link into chats/tickets.
+
 ## 6. Troubleshooting
 
 | Symptom | Cause / fix |

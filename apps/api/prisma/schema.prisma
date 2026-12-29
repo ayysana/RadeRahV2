@@ -1,6 +1,7 @@
 // ================= رَدِ راه — Prisma schema =================
 // PostgreSQL 18. Connection URL lives in prisma7.config.ts / runtime adapter (Prisma 7 driver adapters).
 // Generated client: src/generated/prisma (ESM, compiled with the API). Import with .js extensions.
+// Every model maps to a snake_case table; ids are short cuid(1) strings; PII columns hold ciphertext.
 
 generator client {
   provider            = "prisma-client"
@@ -27,4 +28,178 @@ model SystemSetting {
 
   @@index([group])
   @@map("system_settings")
+}
+
+// ---------- کاربران، نقش‌ها و وضعیت — Phase 1 ----------
+enum UserRole {
+  STUDENT
+  EDITOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model User {
+  id            String     @id @default(cuid(1)) @db.VarChar(26)
+  /// E.164 (+989xxxxxxxxx) — encrypted with the deterministic field cipher (equality/unique index preserved)
+  phone         String?    @unique @db.VarChar(400)
+  /// lowercase — encrypted with the deterministic field cipher
+  email         String?    @unique @db.VarChar(600)
+  fullName      String     @db.VarChar(80)
+  role          UserRole   @default(STUDENT)
+  status        UserStatus  @default(ACTIVE)
+  /// argon2id hash (staff only)
+  passwordHash  String?    @db.VarChar(255)
+  mfaEnabled    Boolean    @default(false)
+  /// AES-256-GCM encrypted TOTP secret (base32 inside)
+  mfaSecretEnc  String?    @db.Text
+  /// secret generated during enrollment, verified before mfaEnabled is set
+  mfaPendingSecretEnc String? @db.Text
+  /// last TOTP time-step accepted — replay protection (codes for older steps are rejected)
+  mfaLastCounter Int       @default(0)
+  failedLoginCount Int     @default(0)
+  lockedUntil   DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  sessions       Session[]
+  mfaChallenges  MfaChallenge[]
+  recoveryCodes  MfaRecoveryCode[]
+  auditsAsActor  AuditLog[] @relation("AuditActor")
+
+  @@index([role])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+// ---------- یک‌بارمصرف ورود دانش‌آموز — Phase 1 ----------
+model OtpRequest {
+  id         String    @id @default(cuid(1)) @db.VarChar(26)
+  /// encrypted E.164 phone
+  phone      String    @db.VarChar(400)
+  /// HMAC-SHA-256(secret, phone|code) — the raw code is never stored
+  codeHmac   String    @db.Char(64)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_requests")
+}
+
+// ---------- نشست‌ها — Phase 1 ----------
+enum SessionKind {
+  STUDENT
+  STAFF
+}
+
+model Session {
+  id          String      @id @default(cuid(1)) @db.VarChar(26)
+  userId      String      @db.VarChar(26)
+  kind        SessionKind
+  /// SHA-256 of the opaque session token (cookie value is never stored)
+  tokenHash   String      @unique @db.Char(64)
+  /// SHA-256 of the CSRF secret bound to this session (also sent to the browser as a readable cookie)
+  csrfHash    String      @db.Char(64)
+  ip          String?     @db.VarChar(64)
+  userAgent   String?     @db.VarChar(300)
+  createdAt   DateTime    @default(now())
+  lastSeenAt  DateTime    @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  revokeReason String?    @db.VarChar(40)
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ---------- چالش MFA پس از رمز عبور — Phase 1 ----------
+enum MfaPurpose {
+  LOGIN
+  ENROLL
+}
+
+model MfaChallenge {
+  id         String    @id @default(cuid(1)) @db.VarChar(26)
+  userId     String    @db.VarChar(26)
+  /// LOGIN = second factor after password; ENROLL = first-time enrollment after accepting an invitation
+  purpose    MfaPurpose @default(LOGIN)
+  /// SHA-256 of the ticket
+  tokenHash  String    @unique @db.Char(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("mfa_challenges")
+}
+
+// ---------- کدهای بازیابی MFA — Phase 1 ----------
+model MfaRecoveryCode {
+  id        String    @id @default(cuid(1)) @db.VarChar(26)
+  userId    String    @db.VarChar(26)
+  /// SHA-256 of the normalized code (hash, never the code)
+  codeHash  String    @db.Char(64)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@index([userId, usedAt])
+  @@map("mfa_recovery_codes")
+}
+
+// ---------- دعوت کارمندان — Phase 1 ----------
+model StaffInvitation {
+  id          String   @id @default(cuid(1)) @db.VarChar(26)
+  /// encrypted lowercase e-mail
+  email       String   @db.VarChar(600)
+  fullName    String?  @db.VarChar(80)
+  role        UserRole
+  /// SHA-256 of the invitation token (the token is only ever sent by e-mail)
+  tokenHash   String   @unique @db.Char(64)
+  invitedById String?  @db.VarChar(26)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([email])
+  @@map("staff_invitations")
+}
+
+// ---------- گزارش عملیات حساس — Phase 1 ----------
+model AuditLog {
+  id         String   @id @default(cuid(1)) @db.VarChar(26)
+  actorId    String?  @db.VarChar(26)
+  actorName  String?  @db.VarChar(120)
+  action     String   @db.VarChar(64)
+  entityType String?  @db.VarChar(40)
+  entityId   String?  @db.VarChar(64)
+  /// JSON metadata — sanitized (no secrets, masked personal data)
+  metadata   Json?
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(300)
+  requestId  String?  @db.VarChar(64)
+  createdAt  DateTime @default(now())
+
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
 }

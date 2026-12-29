@@ -13,6 +13,11 @@ npm test && npm test -w @raderah/api
 npm run lint && npm run typecheck:all && npm run build:all
 ```
 
+Authentication (Phase 1): students sign in with a phone OTP (`/login`, `/signup`; dev codes are printed by
+the `console` SMS provider). Staff use e-mail + password + mandatory TOTP (`/staff/login`) and are
+provisioned by invitation only — create the first admin with
+`npm run admin:invite -w @raderah/api -- --email you@example.com --role SUPER_ADMIN`.
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

@@ -47,7 +47,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: boolean }>
 }
 
 function Nav() {
-  const { user, logout } = useStore();
+  const { user, logout, ready } = useStore();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -118,7 +118,7 @@ function Nav() {
                 <IcOut className="h-5 w-5" />
               </button>
             </>
-          ) : (
+          ) : ready ? (
             <>
               <Link to="/login" className="rounded-lg px-4 py-2 text-sm font-bold text-slate-200 transition hover:text-turq">
                 ورود
@@ -127,7 +127,7 @@ function Nav() {
                 شروع رایگان
               </Link>
             </>
-          )}
+          ) : null}
         </div>
 
         <button
@@ -162,12 +162,12 @@ function Nav() {
                 </Link>
                 <button onClick={() => { logout(); nav("/"); }} className="btn-ghost !py-2 text-sm">خروج</button>
               </>
-            ) : (
+            ) : ready ? (
               <>
                 <Link to="/login" className="btn-ghost flex-1 justify-center !py-2 text-sm">ورود</Link>
                 <Link to="/signup" className="btn-saff flex-1 justify-center !py-2 text-sm">ثبت‌نام</Link>
               </>
-            )}
+            ) : null}
           </div>
         </nav>
       </div>

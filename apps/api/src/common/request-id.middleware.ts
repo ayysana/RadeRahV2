@@ -12,7 +12,11 @@ const isValidId = (v: unknown): v is string => typeof v === "string" && /^[\w-]{
 
 /** Reads the correlation id from a request (middleware-assigned or pino-http's `req.id`). */
 export const getRequestId = (req: { id?: unknown; headers?: Record<string, unknown> }): string | undefined =>
-  isValidId(req?.id) ? req.id : isValidId(req?.headers?.[REQUEST_ID_HEADER]) ? (req.headers[REQUEST_ID_HEADER] as string) : undefined;
+  isValidId(req?.id)
+    ? req.id
+    : isValidId(req?.headers?.[REQUEST_ID_HEADER])
+      ? (req.headers[REQUEST_ID_HEADER] as string)
+      : undefined;
 
 /**
  * Ensures every request has a correlation id (incoming X-Request-Id honored when well-formed),

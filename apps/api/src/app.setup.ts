@@ -13,7 +13,11 @@ import { type AppConfigService } from "./config/app-config.service.js";
  */
 export function configureHttp(app: INestApplication, config: AppConfigService): void {
   app.setGlobalPrefix(API_PREFIX);
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: API_VERSION.replace(/^v/, ""), prefix: "v" });
+  app.enableVersioning({
+    type: VersioningType.URI,
+    defaultVersion: API_VERSION.replace(/^v/, ""),
+    prefix: "v",
+  });
 
   app.getHttpAdapter().getInstance().set("trust proxy", config.trustProxy);
   app.use(helmet({ contentSecurityPolicy: false })); // CSP is enforced by nginx on the web origin

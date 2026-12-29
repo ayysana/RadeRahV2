@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "test", "prisma", "prisma7.config.ts"]
+  "include": ["src", "test", "prisma", "prisma7.config.ts", "scripts"]
 }

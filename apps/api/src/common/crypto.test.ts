@@ -22,7 +22,9 @@ describe("crypto helpers", () => {
 
   it("sha256 / hmac match node primitives", () => {
     expect(sha256("hello")).toBe(createHash("sha256").update("hello").digest("hex"));
-    expect(hmacSha256("secret", "123456")).toBe(createHmac("sha256", "secret").update("123456").digest("hex"));
+    expect(hmacSha256("secret", "123456")).toBe(
+      createHmac("sha256", "secret").update("123456").digest("hex"),
+    );
     expect(hmacSha256("other", "123456")).not.toBe(hmacSha256("secret", "123456"));
   });
 

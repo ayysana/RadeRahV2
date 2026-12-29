@@ -1,21 +1,45 @@
 import { Module } from "@nestjs/common";
-import { APP_FILTER, APP_PIPE } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD, APP_PIPE } from "@nestjs/core";
+import { AuditModule } from "./audit/index.js";
+import { AuthGuard, AuthModule, OriginGuard } from "./auth/index.js";
 import { GlobalExceptionFilter, ZodValidationPipe } from "./common/index.js";
 import { ConfigModule } from "./config/config.module.js";
-import { PrismaModule } from "./prisma/prisma.module.js";
-import { SettingsModule } from "./settings/settings.module.js";
-import { LoggingModule } from "./logging/logging.module.js";
+import { CryptoModule } from "./crypto/crypto.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { LoggingModule } from "./logging/logging.module.js";
+import { MailModule } from "./mail/mail.module.js";
+import { PrismaModule } from "./prisma/prisma.module.js";
+import { RateLimitModule } from "./ratelimit/ratelimit.module.js";
+import { SettingsModule } from "./settings/settings.module.js";
+import { SmsModule } from "./sms/sms.module.js";
+import { UsersModule } from "./users/users.module.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
- * request validation (zod pipe) and the standard exception → error-envelope filter.
+ * request validation (zod pipe), the standard exception → error-envelope filter, and the two
+ * global guards — origin validation first, then authentication/authorization/CSRF (secure by
+ * default: every route needs a session unless it is explicitly marked @Public).
  */
 @Module({
-  imports: [ConfigModule, LoggingModule, PrismaModule, SettingsModule, HealthModule],
+  imports: [
+    ConfigModule,
+    LoggingModule,
+    CryptoModule,
+    PrismaModule,
+    RateLimitModule,
+    SmsModule,
+    MailModule,
+    AuditModule,
+    SettingsModule,
+    UsersModule,
+    AuthModule,
+    HealthModule,
+  ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+    { provide: APP_GUARD, useClass: OriginGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
   ],
 })
 export class AppModule {}

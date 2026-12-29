@@ -31,7 +31,25 @@ Migration rules:
 
 Current public keys: `site.name`, `site.tagline`, `site.contactEmail`, `site.contactPhone`.
 
-## 4. Transactions
+## 4. Phase 1 — identity and authentication
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `users` | `phone` (E.164, **sealed**, UNIQUE, nullable) · `email` (lowercase, **sealed**, UNIQUE) · `fullName` · `role` (`STUDENT|EDITOR|ADMIN|SUPER_ADMIN`) · `status` · `passwordHash` (argon2id, staff) · `mfaEnabled`, `mfaSecretEnc`, `mfaPendingSecretEnc` (sealed TOTP secrets) · `mfaLastCounter` (replay protection) · `failedLoginCount`, `lockedUntil`, `lastLoginAt`. Indexes on role/status/createdAt. |
+| `otp_requests` | `phone` (sealed) · `codeHmac` `CHAR(64)` (HMAC, never the code) · `expiresAt` · `consumedAt` · `attempts`. Index `(phone, createdAt)`. |
+| `sessions` | `tokenHash` UNIQUE (SHA-256 of the cookie token) · `csrfHash` · `kind` (`STUDENT|STAFF`) · `ip`, `userAgent` · `lastSeenAt`, `expiresAt`, `revokedAt`, `revokeReason`. `ON DELETE CASCADE` from `users`. |
+| `mfa_challenges` | Short-lived tickets after password / invitation: `purpose` (`LOGIN|ENROLL`), `tokenHash` UNIQUE, `attempts`, `expiresAt`, `consumedAt`. |
+| `mfa_recovery_codes` | `codeHash` (SHA-256), `usedAt`; UNIQUE `(userId, codeHash)`. |
+| `staff_invitations` | `email` (sealed) · `role` · `tokenHash` UNIQUE · `invitedById` · `expiresAt` · `usedAt` (single use). |
+| `audit_logs` | Append-only: `actorId` (`SET NULL`), `action`, `entityType/entityId`, masked `metadata` JSON, `ip`, `userAgent`, `requestId`. |
+
+Deterministic encryption keeps equality lookups (log in by phone, unique e-mail) working on sealed columns:
+the same plaintext always yields the same ciphertext for a key, so a **key rotation needs a data migration**
+(re-seal every value) — planned as a documented script before launch (Phase 10).
+
+Migrations: `20261229221604_init_foundation`, `20261229225149_auth_identity`, `20261229225242_mfa_challenge_purpose`.
+
+## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction
 (default `READ COMMITTED`, 15 s, retried once on serialization failure/deadlock). Business operations that
@@ -40,14 +58,15 @@ race-free; row locks (`SELECT … FOR UPDATE` via `$queryRaw`) protect balances 
 
 Statement timeout 30 s (`DATABASE_STATEMENT_TIMEOUT_MS`), query timeout 60 s.
 
-## 5. Seeds
+## 6. Seeds
 
 - `npm run db:seed` (`prisma db seed`) runs `prisma/seed.ts` in `development` mode: settings defaults,
-  reference content (approved public content), demo accounts.
+  reference content (approved public content) and **one demo student** (`09120000001`, "دانش‌آموز نمونه").
+  Staff accounts are never seeded: the first admin is created with `npm run admin:invite` (invitation link).
 - `SEED_MODE=production` inserts **reference content and settings only** — never demo users. With
   `NODE_ENV=production` any other mode is refused.
 - Always idempotent (upsert by natural key); CI verifies both modes on fresh databases.
 
-## 6. Backup and restore
+## 7. Backup and restore
 
 See `docs/backup-and-recovery.md` (`scripts/backup.sh`, `scripts/restore.sh`).

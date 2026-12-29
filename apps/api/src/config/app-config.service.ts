@@ -1,7 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { validateEnv, type Env } from "./env.js";
 
-/** Typed, immutable view of the validated environment (no direct process.env access elsewhere). */
+export type AppEnv = Env;
+
+/** Typed, immutable view of the validated environment (the single place that reads process.env). */
 @Injectable()
 export class AppConfigService {
   readonly env: Env;
@@ -12,14 +14,14 @@ export class AppConfigService {
     this.env = validateEnv({ ...process.env });
   }
 
-  get nodeEnv(): Env["NODE_ENV"] {
-    return this.env.NODE_ENV;
-  }
   get isProduction(): boolean {
     return this.env.NODE_ENV === "production";
   }
   get isTest(): boolean {
     return this.env.NODE_ENV === "test";
+  }
+  get nodeEnv(): Env["NODE_ENV"] {
+    return this.env.NODE_ENV;
   }
   get port(): number {
     return this.env.PORT;
@@ -46,14 +48,22 @@ export class AppConfigService {
     return this.env.DATABASE_QUERY_TIMEOUT_MS;
   }
   get trustProxy(): boolean | number {
-    const v = this.env.TRUST_PROXY;
-    return v ? 1 : false; // one trusted hop (the reverse proxy)
+    return this.env.TRUST_PROXY ? 1 : false; // one trusted hop (the reverse proxy)
   }
   get corsOrigins(): string[] {
-    const list = this.env.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
+    const list = this.env.CORS_ORIGINS.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     return list.length ? list : ["http://localhost:3000", "http://127.0.0.1:3000"];
   }
   get corsMaxAgeSeconds(): number {
     return this.env.CORS_MAX_AGE_SECONDS;
+  }
+  /** Cookies are Secure only on plain HTTP development/test (production = HTTPS behind nginx). */
+  get cookieSecure(): boolean {
+    return this.isProduction;
+  }
+  get cookieDomain(): string | undefined {
+    return this.env.COOKIE_DOMAIN || undefined;
   }
 }

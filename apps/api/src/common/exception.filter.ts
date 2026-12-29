@@ -33,6 +33,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       code = exception.code;
       message = exception.message;
       details = exception.details;
+      // throttling responses advertise the wait time in the standard header too
+      const retryAfter = (details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+      if (
+        typeof retryAfter === "number" &&
+        retryAfter > 0 &&
+        (code === ApiErrorCode.RATE_LIMITED || code === ApiErrorCode.ACCOUNT_LOCKED)
+      ) {
+        res.setHeader("Retry-After", Math.ceil(retryAfter));
+      }
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
@@ -53,16 +62,28 @@ export class GlobalExceptionFilter implements ExceptionFilter {
                   : status === 413
                     ? ApiErrorCode.PAYLOAD_TOO_LARGE
                     : ApiErrorCode.EXTENDED;
-      if (payload && typeof payload === "object" && "details" in payload) details = (payload as { details: unknown }).details;
+      if (payload && typeof payload === "object" && "details" in payload)
+        details = (payload as { details: unknown }).details;
       if (status === 429) {
         // throttler responses carry the wait time in a header; mirror it into details
         details = { retryAfterSeconds: Number(res.getHeader("Retry-After") ?? 0) };
         message = "درخواست‌ها بیش از حد مجاز است؛ کمی صبر کن و دوباره تلاش کن.";
       }
-    } else if (typeof exception === "object" && exception && "code" in exception && typeof (exception as { code: unknown }).code === "string" && String((exception as { code: unknown }).code).startsWith("P")) {
+    } else if (
+      typeof exception === "object" &&
+      exception &&
+      "code" in exception &&
+      typeof (exception as { code: unknown }).code === "string" &&
+      String((exception as { code: unknown }).code).startsWith("P")
+    ) {
       const prismaCode = (exception as { code: string }).code;
       status = PRISMA_STATUS[prismaCode] ?? 500;
-      code = status === 409 ? ApiErrorCode.CONFLICT : status === 404 ? ApiErrorCode.NOT_FOUND : ApiErrorCode.INTERNAL;
+      code =
+        status === 409
+          ? ApiErrorCode.CONFLICT
+          : status === 404
+            ? ApiErrorCode.NOT_FOUND
+            : ApiErrorCode.INTERNAL;
       message =
         status === 409
           ? "این مورد قبلاً ثبت شده یا به دادهٔ دیگری وابسته است."
@@ -74,12 +95,16 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       status = 400;
       code = ApiErrorCode.VALIDATION_FAILED;
       message = "ورودی نامعتبر است.";
-      details = Object.fromEntries(exception.issues.map((i) => [i.path.map(String).join(".") || "_", i.message]));
+      details = Object.fromEntries(
+        exception.issues.map((i) => [i.path.map(String).join(".") || "_", i.message]),
+      );
     } else {
       stack = exception instanceof Error ? exception.stack : exception;
     }
 
-    const body: ApiErrorBody = { error: { code, message, ...(details ? { details } : {}), ...(requestId ? { requestId } : {}) } };
+    const body: ApiErrorBody = {
+      error: { code, message, ...(details ? { details } : {}), ...(requestId ? { requestId } : {}) },
+    };
     res.status(status).json(body);
 
     if (status >= 500) {

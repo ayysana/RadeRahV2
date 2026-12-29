@@ -27,7 +27,7 @@ type ListField = "outcomes" | "audience";
 
 export default function Admin() {
   const {
-    state, user, logout, setBalance, toggleBlock, saveCourse, delCourse,
+    state, user, ready, logout, setBalance, toggleBlock, saveCourse, delCourse,
     saveFile, delFile, saveArticle, delArticle, approveReview, delReview, toast,
   } = useStore();
   const nav = useNavigate();
@@ -46,7 +46,8 @@ export default function Admin() {
   const [balUser, setBalUser] = useState<string | null>(null);
   const [balAmount, setBalAmount] = useState("");
 
-  if (!user) return <Navigate to="/login" replace />;
+  if (!ready) return null;
+  if (!user) return <Navigate to="/staff/login" replace />;
   if (user.role !== "admin") return <Navigate to="/dashboard" replace />;
 
   const enrollments = state.users.reduce((s, u) => s + u.enrolled.length, 0);

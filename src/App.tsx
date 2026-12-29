@@ -1,5 +1,6 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
+import { AuthProvider } from "./lib/auth";
 import { StoreProvider } from "./lib/store";
 import Home from "./pages/Home";
 import { CatPage, CoursePage, Courses, MajorPage } from "./pages/Courses";
@@ -7,16 +8,18 @@ import Auto from "./pages/Auto";
 import { ArticleDetail, LearnArticles, LearnFiles, LearnHome } from "./pages/Learn";
 import MajorsComingSoon from "./pages/ComingSoon";
 import Contact from "./pages/Contact";
-import { Login, Signup } from "./pages/Auth";
+import { CompleteProfile, Login, Signup } from "./pages/Auth";
+import { StaffAccept, StaffLogin } from "./pages/StaffAuth";
 import Dashboard from "./pages/Dashboard";
 import Admin from "./pages/Admin";
 
 export default function App() {
   return (
-    <StoreProvider>
-      <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Layout>
-          <Routes>
+    <AuthProvider>
+      <StoreProvider>
+        <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Layout>
+            <Routes>
             <Route path="/" element={<Home />} />
             {/* ساختار درختی دوره‌های تخصصی: رشته ← شاخه ← دوره */}
             <Route path="/courses" element={<Courses />} />
@@ -35,12 +38,18 @@ export default function App() {
             <Route path="/contact" element={<Contact />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
+            {/* تکمیل نام برای حساب‌های تازه (پس از ورود با کد) */}
+            <Route path="/profile/complete" element={<CompleteProfile />} />
+            {/* کارمندان: ایمیل + رمز عبور + احراز هویت دو مرحله‌ای */}
+            <Route path="/staff/login" element={<StaffLogin />} />
+            <Route path="/staff/accept" element={<StaffAccept />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Layout>
-      </HashRouter>
-    </StoreProvider>
+            </Routes>
+          </Layout>
+        </HashRouter>
+      </StoreProvider>
+    </AuthProvider>
   );
 }
