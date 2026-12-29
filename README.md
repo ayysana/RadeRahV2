@@ -1,2 +1,24 @@
-# RadeRah-Site
-سایت رادیو راه
+# رَدِ راه (RadeRah) — full-stack platform
+
+Persian engineering-education platform: the **approved React design** (repo root) backed by a
+**NestJS + Prisma + PostgreSQL 18** API (`apps/api`), Redis, S3-compatible storage (Garage) and nginx.
+
+```
+npm ci                         # exact lockfile install (Node 24)
+npm run db:migrate             # prisma migrate deploy (apps/api/.env)
+npm run db:seed                # development seed (reference content + demo data)
+npm run dev                    # approved frontend on :3000 (proxies /api → :4000)
+npm run dev -w @raderah/api    # API on :4000 (tsc watch + node --watch)
+npm test && npm test -w @raderah/api
+npm run lint && npm run typecheck:all && npm run build:all
+```
+
+Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
+Production: `scripts/deploy.sh` (see `docs/deployment.md`).
+
+Documentation: `docs/architecture.md`, `docs/database.md`, `docs/api.md`, `docs/security.md`,
+`docs/deployment.md`, `docs/backup-and-recovery.md`, `docs/environment-variables.md`, `docs/testing.md`,
+`docs/final-report.md`.
+
+> Design rule: the public UI is the approved design (https://raderah-preview-3i30.zai-ai.site/). Changes to
+> `src/` are limited to wiring real APIs and functional states; visuals, palette, typography and layout stay.

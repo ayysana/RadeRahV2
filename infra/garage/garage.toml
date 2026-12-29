@@ -1,0 +1,16 @@
+# Garage v2 — S3-compatible object storage for RadeRah (single node; runs as the "garage" compose service).
+# Secrets (rpc/admin tokens) come from the environment via *_file/env overrides or are set by the entrypoint.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+replication_factor = 1
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "garage:3901"
+# rpc_secret is required; injected by the compose entrypoint from env GARAGE_RPC_SECRET
+[s3_api]
+s3_region = "raderah"
+api_bind_addr = "[::]:3900"
+public_endpoint = "http://127.0.0.1:9000"
+public_endpoint_path_style = true
+[admin]
+api_bind_addr = "[::]:3903"

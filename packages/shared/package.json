@@ -1,0 +1,26 @@
+{
+  "name": "@raderah/shared",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed contracts shared between the RadeRah web app and API (constants, validation schemas, error codes).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

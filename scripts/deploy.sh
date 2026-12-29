@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# RadeRah production deploy — safe by design:
+#   1) validates the environment file (required keys, no placeholders, no wildcard CORS)
+#   2) validates compose rendering, 3) backs up the database, 4) builds images (keeps rollback tags),
+#   5) runs migrations (prisma migrate deploy), 6) starts services and waits for readiness,
+#   7) runs the smoke checks. Never removes volumes, never drops data.
+#
+# Usage: scripts/deploy.sh [--skip-backup] [--skip-build]
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
+
+SKIP_BACKUP=0; SKIP_BUILD=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-backup) SKIP_BACKUP=1 ;;
+    --skip-build) SKIP_BUILD=1 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) die "unknown option $arg" ;;
+  esac
+done
+
+require_cmd docker; require_cmd curl
+docker compose version >/dev/null 2>&1 || die "docker compose v2 plugin is required"
+[ -f "$ENV_FILE" ] || die "$ENV_FILE not found (copy infra/.env.prod.example and fill it in)"
+load_env_file "$ENV_FILE"
+require_vars RR_SERVER_NAME RR_TLS_ENABLED POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DATABASE_URL REDIS_URL \
+  S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY S3_BUCKET S3_ENDPOINT S3_PUBLIC_ENDPOINT GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN
+refuse_placeholders
+if [ "$RR_TLS_ENABLED" != "true" ]; then
+  if [ "${ALLOW_INSECURE_TLS:-0}" = "1" ]; then warn "TLS disabled by ALLOW_INSECURE_TLS=1 (private smoke test only)"; else die "RR_TLS_ENABLED must be true in production (HTTPS is mandatory)"; fi
+fi
+grep -q '^NODE_ENV=production' "$ENV_FILE" || die "NODE_ENV must be production in $ENV_FILE"
+
+log "validating compose rendering"
+mkdir -p "$ROOT_DIR/infra/runtime" "$ROOT_DIR/infra/certbot/conf" "$ROOT_DIR/infra/certbot/www"
+sed "s#public_endpoint = .*#public_endpoint = \"${S3_PUBLIC_ENDPOINT}\"#" "$ROOT_DIR/infra/garage/garage.prod.toml" > "$ROOT_DIR/infra/runtime/garage.toml"
+compose config --quiet
+
+if [ "$SKIP_BACKUP" = "0" ]; then
+  log "pre-deploy database backup"
+  "$SCRIPT_DIR/backup.sh" || die "backup failed — refusing to continue (use --skip-backup only if you know why)"
+fi
+
+if [ "$SKIP_BUILD" = "0" ]; then
+  tag_rollback_images
+  log "building images"
+  GIT_SHA="${GIT_SHA:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+  compose build --pull api web
+fi
+
+log "starting data services and running migrations"
+compose up -d postgres redis garage
+compose run --rm migrate
+log "starting application"
+compose up -d --remove-orphans api web
+
+scheme=https; [ "$RR_TLS_ENABLED" = "true" ] || scheme=http
+host_for_curl="$RR_SERVER_NAME"; [ "$RR_TLS_ENABLED" = "true" ] || host_for_curl="127.0.0.1"
+log "waiting for readiness at $scheme://$host_for_curl/api/v1/health/ready"
+wait_http "$scheme://$host_for_curl/api/v1/health/ready" 200 60 3
+wait_http "$scheme://$host_for_curl/healthz" 200 30 2
+
+log "smoke checks"
+"$SCRIPT_DIR/smoke.sh" || die "deployed but smoke checks failed — inspect with 'docker compose -f $COMPOSE_FILE --env-file $ENV_FILE logs api web' or run scripts/rollback.sh"
+compose images
+log "deploy complete: $scheme://$RR_SERVER_NAME"

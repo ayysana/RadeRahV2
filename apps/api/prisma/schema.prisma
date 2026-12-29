@@ -1,0 +1,30 @@
+// ================= رَدِ راه — Prisma schema =================
+// PostgreSQL 18. Connection URL lives in prisma7.config.ts / runtime adapter (Prisma 7 driver adapters).
+// Generated client: src/generated/prisma (ESM, compiled with the API). Import with .js extensions.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- تنظیمات سیستم (key/value JSON) — Phase 0 ----------
+model SystemSetting {
+  key        String   @id @db.VarChar(80)
+  /// JSON value; shape documented per key in src/settings/setting-keys.ts
+  value      Json
+  label      String   @db.VarChar(120)
+  group      String   @db.VarChar(40)
+  /// اگر true، مقدار از طریق API عمومی (بدون احراز هویت) خوانده می‌شود
+  isPublic   Boolean  @default(false)
+  updatedBy  String?  @db.VarChar(26)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([group])
+  @@map("system_settings")
+}

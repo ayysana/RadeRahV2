@@ -1,0 +1,12 @@
+# RadeRah web — plain HTTP server block (local/CI only; production uses templates-tls).
+upstream raderah_api {
+  server api:4000 fail_timeout=5s max_fails=3;
+  keepalive 32;
+}
+
+server {
+  listen 80;
+  listen [::]:80;
+  server_name ${RR_SERVER_NAME};
+  include /etc/nginx/snippets/locations.conf;
+}

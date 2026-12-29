@@ -1,0 +1,71 @@
+# Deployment (production)
+
+Target: a single Linux host (Ubuntu 24.04 / Debian 13) in Iran or nearby with Docker Engine + Compose v2,
+2 vCPU / 4 GB RAM minimum, 40 GB SSD, DNS for `raderah.ir` (and `files.raderah.ir`) pointing to the host.
+Programs must be reachable from Iran: all dependencies are self-hosted except the external providers
+(SpotPlayer, SMS/SMTP/payment gateways) chosen by the operator.
+
+## 1. Prerequisites
+
+```bash
+# on the server
+curl -fsSL https://get.docker.com | sh          # Docker Engine with compose v2 plugin
+sudo usermod -aG docker deploy                   # dedicated 'deploy' user
+sudo apt-get install -y rsync                   # for off-site backups
+git clone https://github.com/ayysana/RadeRahV2.git /opt/raderah   # the work branch until launch
+cd /opt/raderah && git checkout work/raderah-complete-platform
+```
+
+## 2. Configuration
+
+```bash
+cp infra/.env.prod.example infra/.env.prod && chmod 600 infra/.env.prod
+nano infra/.env.prod      # every value marked change-me MUST be replaced (deploy.sh refuses placeholders)
+# generate secrets:
+openssl rand -hex 32       # GARAGE_RPC_SECRET
+openssl rand -base64 32   # GARAGE_ADMIN_TOKEN
+openssl rand -hex 16       # S3_ACCESS_KEY_ID, openssl rand -hex 32 → S3_SECRET_ACCESS_KEY
+```
+
+Full list: `docs/environment-variables.md`. The API validates the same variables at boot (`config/env.ts`).
+
+## 3. TLS certificate (Let's Encrypt, HTTP-01 webroot)
+
+```bash
+# start the stack once with RR_TLS_ENABLED=false ALLOW_INSECURE_TLS=1 scripts/deploy.sh --skip-backup  (private smoke test)
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile certbot run --rm certbot
+# → /etc/letsencrypt inside ./certbot/conf ; then set RR_TLS_ENABLED=true and redeploy
+./scripts/deploy.sh
+```
+Renewal: rerun the `certbot` service monthly (cron) and `docker compose … exec web nginx -s reload`.
+
+## 4. Deploy / rollback
+
+```bash
+./scripts/deploy.sh              # validate env → compose config → backup → build → migrate → up → health → smoke
+./scripts/rollback.sh            # previous images (raderah-api:rollback / raderah-web:rollback)
+./scripts/smoke.sh               # readiness, SPA, error envelope, HSTS/CSP, TLS validity
+```
+
+`deploy.sh` never removes volumes and never drops data; `restore.sh` restores into a new database unless
+`--in-place` is confirmed interactively. Zero-downtime for a single host is approximated by compose
+`stop_grace_period` and readiness gating (`web` only starts after `api` is healthy).
+
+## 5. Database and seeds
+
+```bash
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm migrate   # prisma migrate deploy
+docker compose ... run --rm -e SEED_MODE=production migrate node --import tsx prisma/seed.ts     # reference content only
+```
+Development-only seed data is refused with `NODE_ENV=production`.
+
+## 6. Troubleshooting
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `RadeRah API refused to start: Invalid environment configuration: …` | The list shows every bad variable; fix `.env.prod` and redeploy. |
+| `api` unhealthy, `/health/ready` 503 `database: fail` | Postgres not ready or wrong `DATABASE_URL`/password; check `docker compose … logs postgres api`. |
+| Web shows nginx default page / 404 on assets | Build failed; check `docker compose … logs web` and `curl -I https://<domain>/assets/…`. |
+| CORS error in browser | `CORS_ORIGINS` must contain the exact `https://<domain>` origin (scheme + host, no path, no trailing slash). |
+| Cookies not stored | `RR_TLS_ENABLED` must be true (Secure cookies) and `COOKIE_DOMAIN` must be the registrable domain. |
+| 429 from nginx on login | `api_auth` limit (60/min per IP) — clients behind a large NAT may need a higher zone rate. |

@@ -1,0 +1,45 @@
+import { Controller, Get, Inject, Res } from "@nestjs/common";
+import type { Response } from "express";
+import { AppConfigService } from "../config/index.js";
+import { ok } from "../common/index.js";
+import { PrismaService } from "../prisma/index.js";
+
+interface Check {
+  name: string;
+  status: "ok" | "fail";
+  latencyMs?: number;
+}
+
+/** Liveness + readiness. Both are unauthenticated and excluded from request logging. */
+@Controller({ path: "health" })
+export class HealthController {
+  constructor(
+    private readonly config: AppConfigService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+  ) {}
+
+  /** Liveness: the process is up and can serve traffic (no dependency checks). */
+  @Get()
+  live() {
+    return ok({
+      status: "ok",
+      service: "raderah-api",
+      version: this.config.appVersion,
+      environment: this.config.nodeEnv,
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /** Readiness: every hard dependency answers. 503 when any check fails so probes stop traffic. */
+  @Get("ready")
+  async ready(@Res({ passthrough: true }) res: Response) {
+    const checks: Check[] = [];
+    const t0 = performance.now();
+    const dbOk = await this.prisma.ping();
+    checks.push({ name: "database", status: dbOk ? "ok" : "fail", latencyMs: Math.round(performance.now() - t0) });
+    const ready = checks.every((c) => c.status === "ok");
+    if (!ready) res.status(503);
+    return ok({ status: ready ? "ready" : "unavailable", checks });
+  }
+}

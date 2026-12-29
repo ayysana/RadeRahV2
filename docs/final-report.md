@@ -1,0 +1,48 @@
+# RadeRah V2 — Final report (living document, updated after every phase)
+
+> Status legend: ✅ implemented **and tested** · 🟡 implemented, **not externally verified** · 🔴 blocked by missing external credentials/credentials-dependent · ⚫ not implemented.
+
+## 1. Repository state at the start
+
+- Repository `ayysana/RadeRahV2`, default branch `main` (single commit `7d5cfcc` "Intitial commit").
+- Contents: the **approved frontend design** (Vite 6 + React 18 + Tailwind 4 + React Router 6, RTL/Persian)
+  with a localStorage mock store (`src/lib/store.tsx`) and an unused Supabase client — no backend, no
+  persistence. 52 tracked files including 4 real automotive articles (Markdown + WebP images).
+- Three unrouted legacy pages (`Konkur`, `Seminars`, `Articles`) referenced removed symbols and failed
+  `tsc` on `main`; they are removed from the working branch and stay recoverable from `main` (`7d5cfcc`).
+- The live preview (https://raderah-preview-3i30.zai-ai.site/) is **byte-identical** to this design: its
+  stylesheet `index-DoYQ-dDP.css` (sha256 `6d1ff2444fae07d2a2bb28e37b4b4764da2b1a8ad8fcbf5206c07f8197ab0796`)
+  is reproduced exactly by the restructured frontend (verified locally; CI runs the build).
+
+## 2. Working branch
+
+`work/raderah-complete-platform` (created from `main`; `main` is never modified or merged into).
+
+## 3. Phase status
+
+| Phase | Commit | Status | Notes |
+| --- | --- | --- | --- |
+| 0 — Foundation, repository, database, infrastructure | §4 | ✅ | API: 6 suites / 24 tests (unit + integration on PostgreSQL 18.7, incl. migration from an empty DB + drift check). Web: 2 suites / 5 tests, `tsc`, ESLint 0 errors. `npm ci` reproducible. Approved stylesheet **byte-identical** to the live preview (`index-DoYQ-dDP.css`, sha256 `6d1ff244…`). 🟡 Docker images / Compose files: written, YAML-validated, Garage v2.6.0 binary and config verified locally; image builds and `docker compose config` run in CI (no Docker daemon in the development sandbox). |
+| 1 — Authentication & identity | – | ⚫ | (in progress) |
+| 2 — Courses, categories, enrollment, learning | – | ⚫ | |
+| 3 — SpotPlayer | – | ⚫ | |
+| 4 — Files, storage, articles | – | ⚫ | |
+| 5 — Payments, orders, invoices | – | ⚫ | |
+| 6 — Administration panel | – | ⚫ | |
+| 7 — Notifications | – | ⚫ | |
+| 8 — Production security | – | ⚫ | |
+| 9 — Testing & QA | – | ⚫ | |
+| 10 — Deployment & launch preparation | – | ⚫ | |
+
+## 4. Commits per phase
+
+(filled in by `docs/final-report.md` updates after each push — see GitHub compare links)
+
+## 5. External dependencies (credentials required before launch)
+
+| Dependency | Used for | Status |
+| --- | --- | --- |
+| SpotPlayer panel API key (`$API` header) | video licences | 🔴 not available — architecture + mock provider (Phase 3) |
+| SMS provider (Kavenegar or compatible) | OTP + notifications | 🔴 not available — console provider only outside production |
+| SMTP account | e-mail notifications | 🔴 not available |
+| Payment gateway (ZarinPal / IDPay) merchant + eNAMAD | online payments | 🔴 disabled until approval + credentials |
