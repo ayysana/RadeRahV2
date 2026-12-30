@@ -35,6 +35,8 @@ export const toArticle = (a: ArticleDto): Article => ({
   title: a.title,
   intro: a.intro,
   body: a.body,
+  status: a.status,
+  readingMinutes: a.readingMinutes,
   category: a.category as ArticleCat,
   kicker: a.kicker ? splitKicker(a.kicker) : undefined,
   cover: a.cover ?? undefined,
@@ -69,7 +71,9 @@ export const articleInputFor = (a: Article, extra: Partial<ArticleUpsertInput> =
   schematic: a.schematic,
   relatedId: a.relatedId,
   sortOrder: a.order ?? 0,
-  status: "PUBLISHED",
+  // the article's own status travels with the edit — an untouched draft used to be published
+  // by the very act of saving it from the admin panel
+  status: a.status ?? "DRAFT",
   ...extra,
 });
 

@@ -4,6 +4,7 @@ import type { PaymentInitiatedDto } from "@raderah/shared";
 import { coursePath } from "../lib/courses";
 import { fa, money } from "../lib/data";
 import { useStore } from "../lib/store";
+import { safeUrl } from "../lib/safeUrl";
 import { api } from "../lib/api";
 import { Crumbs, IcArrow, IcCard, IcCheck, IcLock, IcShield, IcWallet, OpenBadge, Reveal } from "../lib/ui";
 
@@ -73,7 +74,9 @@ export default function Checkout() {
       // the amount is fixed server-side (order total); we only forward to the gateway's page
       const res = await api<PaymentInitiatedDto>("payments", { method: "POST", body: { purpose: "ORDER", orderId: created.id } });
       if (!res.payUrl) throw new Error("درگاه پیوند پرداخت نداد؛ دوباره تلاش کن.");
-      window.location.assign(res.payUrl);
+      const payUrl = safeUrl(res.payUrl); // http(s) only — never a scheme the site does not trust
+      if (!payUrl) throw new Error("پیوند درگاه نامعتبر است؛ با پشتیبانی تماس بگیر.");
+      window.location.assign(payUrl);
     } catch (e) {
       const err = e as { message?: string };
       setMessage(err.message ?? "اتصال به درگاه ممکن نشد.");

@@ -214,7 +214,7 @@ export default function Dashboard() {
                 <div className="rounded-xl border border-dashed border-slate-700 p-14 text-center">
                   <p className="font-display text-2xl text-slate-300">هنوز در دوره‌ای ثبت‌نام نکرده‌ای</p>
                   <p className="mt-2 text-sm text-slate-500">
-                    دو دورهٔ تخصصی خودرو با مدرک معتبر ایران‌خودرو هم‌اکنون ثبت‌نام باز دارند.
+                    دوره‌های فعال سایت هم‌اکنون ثبت‌نام باز دارند؛ مدارک و مشخصات هر دوره در صفحهٔ خودش آمده است.
                   </p>
                   <Link to="/courses" className="btn-saff mt-5">دیدن دوره‌های فعال</Link>
                 </div>

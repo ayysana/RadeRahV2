@@ -1,9 +1,7 @@
 import { Link } from "react-router-dom";
-import { AUTO_TOPICS, coursePath } from "../lib/courses";
-import { fa } from "../lib/data";
-import { useStore } from "../lib/store";
+import { AUTO_TOPICS } from "../lib/courses";
 import {
-  IcArrow, IcCar, IcClock, OpenBadge, Reveal, SectionHead, SoonBadge,
+  IcArrow, IcCar, IcClock, Reveal, SectionHead, SoonBadge,
 } from "../lib/ui";
 
 /* ============================================================
@@ -11,8 +9,6 @@ import {
    فقط حوزه‌ها معرفی می‌شوند؛ ثبت‌نامی فعال نیست و به‌زودی مشخص شده‌اند.
    ============================================================ */
 export default function Auto() {
-  const { courses: active } = useStore(); /* دوره‌های فعال فعلی — هر دو در حوزهٔ خودرو هستند */
-
   return (
     <>
       {/* ===== سربرگ ===== */}
@@ -29,45 +25,11 @@ export default function Auto() {
             </h1>
             <p className="mt-4 max-w-2xl leading-8 text-slate-400">
               صنعت خودرو، میدان تلاقی مهندسی برق، مکانیک و کامپیوتر است. حوزه‌های تخصصی زیر در برنامهٔ آموزشی
-              رَدِ راه قرار دارند و دوره‌های آن‌ها به‌تدریج فعال می‌شود؛ فعلاً هیچ‌کدام ثبت‌نام باز ندارد.
+              رَدِ راه قرار دارند و دوره‌های آن‌ها به‌تدریج فعال می‌شود؛ ثبت‌نام هر دوره از همین صفحه اعلام می‌شود.
             </p>
           </Reveal>
         </div>
       </section>
-
-      {/* ===== دوره‌های فعال فعلی (هر دو در حوزهٔ خودرو) ===== */}
-      {active.length > 0 && (
-        <section className="pb-6">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6">
-            <div className="rounded-2xl border border-saff/25 bg-ink2/60 p-5 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="flex items-center gap-2 text-sm font-black text-slate-200">
-                  <IcCar className="h-5 w-5 text-saff" />
-                  همین حالا ثبت‌نام فعال است
-                </p>
-                <OpenBadge />
-              </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {active.map((c) => (
-                  <Link
-                    key={c.id}
-                    to={coursePath(c)}
-                    className="group flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-ink p-4 transition hover:border-saff/50"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-black text-slate-100">{c.title}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        {fa(c.hours)} ساعت · {c.instructor} · {c.provider}
-                      </p>
-                    </div>
-                    <IcArrow className="h-4 w-4 shrink-0 text-saff transition group-hover:-translate-x-1" />
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* ===== حوزه‌های آینده ===== */}
       <section className="py-14 sm:py-16">

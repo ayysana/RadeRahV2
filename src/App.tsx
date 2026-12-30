@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import { AuthProvider } from "./lib/auth";
@@ -9,16 +10,24 @@ import Auto from "./pages/Auto";
 import { ArticleDetail, LearnArticles, LearnFiles, LearnHome } from "./pages/Learn";
 import MajorsComingSoon from "./pages/ComingSoon";
 import Contact from "./pages/Contact";
+import { Privacy, Terms } from "./pages/Legal";
 import { CompleteProfile, Login, Signup } from "./pages/Auth";
 import { StaffAccept, StaffLogin } from "./pages/StaffAuth";
 import Dashboard from "./pages/Dashboard";
 import Checkout from "./pages/Checkout";
 import PayResult from "./pages/PayResult";
-import FakePay from "./pages/FakePay";
 import { InvoiceDetail, Invoices } from "./pages/Invoices";
 import Notifications from "./pages/Notifications";
 import Admin from "./pages/Admin";
 import Watch from "./pages/Watch";
+
+/**
+ * The fake gateway's "bank page" exists ONLY in development/test builds (import.meta.env.DEV is
+ * statically replaced, so the dynamic import is dead code the production bundle never carries;
+ * the route itself 404s into the SPA → raw JSON, and its buttons link API routes that do not
+ * exist in production). The real API answers PAYMENT_PROVIDER=fake in development.
+ */
+const FakePay = import.meta.env.DEV ? lazy(() => import("./pages/FakePay")) : null;
 
 export default function App() {
   return (
@@ -46,6 +55,9 @@ export default function App() {
             {/* معرفی رشته‌ها — در حال آماده‌سازی */}
             <Route path="/seminars" element={<MajorsComingSoon />} />
             <Route path="/contact" element={<Contact />} />
+            {/* شرایط و حریم خصوصی — لازمهٔ انتشار و پیش‌نیاز فعال‌سازی پرداخت */}
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/privacy" element={<Privacy />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
             {/* تکمیل نام برای حساب‌های تازه (پس از ورود با کد) */}
@@ -57,8 +69,16 @@ export default function App() {
             {/* ───── پرداخت (فاز ۵) ───── */}
             <Route path="/checkout" element={<Checkout />} />
             <Route path="/pay/result" element={<PayResult />} />
-            <Route path="/pay/fake" element={<FakePay />} />
-            <Route path="/notifications" element={<Notifications />} />
+            {FakePay && (
+              <Route
+                path="/pay/fake"
+                element={
+                  <Suspense fallback={null}>
+                    <FakePay />
+                  </Suspense>
+                }
+              />
+            )}
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/me/invoices" element={<Invoices />} />
             <Route path="/me/invoices/:id" element={<InvoiceDetail />} />

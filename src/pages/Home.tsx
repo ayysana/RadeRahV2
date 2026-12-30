@@ -43,9 +43,14 @@ function FeaturedPanel() {
           <Link to="/courses" className="btn-saff justify-center">دیدن ساختار دوره‌های تخصصی</Link>
           <Link to="/learn" className="btn-ghost justify-center">فایل‌ها و مطالب آموزشی</Link>
         </div>
-        <p className="mt-4 flex items-center justify-center gap-2 text-center text-xs text-slate-500">
+        <p className="mt-4 flex flex-wrap items-center justify-center gap-x-2 text-center text-xs text-slate-500">
           <span className="live-dot inline-block h-2 w-2 rounded-full bg-saff" />
-          ارائهٔ شرکت ایپکو ایران‌خودرو · مدرک معتبر از ایران‌خودرو
+          {/* claims the data actually backs: the live catalog's providers and certificates */}
+          {[...new Set(courses.map((c) => c.provider).filter(Boolean))].length > 0
+            ? [...new Set(courses.map((c) => c.provider).filter(Boolean))].join(" · ")
+            : "دوره‌های تخصصی مهندسی"}
+          {[...new Set(courses.map((c) => c.certificate).filter(Boolean))].length > 0 &&
+            ` · ${[...new Set(courses.map((c) => c.certificate).filter(Boolean))].join(" · ")}`}
         </p>
       </div>
     </div>
@@ -155,8 +160,14 @@ export default function Home() {
             <div className="flex flex-wrap items-end justify-between gap-4">
               <SectionHead
                 overline="ثبت‌نام فعال"
-                title="دو دورهٔ تخصصی، شروعِ مسیر"
-                desc="دوره‌های ۴۰ ساعته با ارائهٔ شرکت ایپکو ایران‌خودرو، مدرک معتبر ایران‌خودرو و برگزاری آنلاین روی پلتفرم رومیت."
+                title={courses.length > 0 ? `${fa(courses.length)} دورهٔ تخصصی، شروعِ مسیر` : "دوره‌های تخصصی"}
+                desc={
+                  courses.length > 0
+                    ? `دوره‌های ${[...new Set(courses.map((c) => c.hours).filter(Boolean))].map(fa).join(" و ")} ساعته${
+                        [...new Set(courses.map((c) => c.provider).filter(Boolean))].length ? ` با ارائهٔ ${[...new Set(courses.map((c) => c.provider).filter(Boolean))].join(" و ")}` : ""
+                      } و برگزاری آنلاین.` // counts and names come from the live catalog, not the old hardcoding
+                    : "دوره‌های تخصصی با ثبت‌نام فعال از بخش دوره‌ها قابل مشاهده است."
+                }
               />
               <Reveal delay={150} className="mb-10">
                 <Link to="/courses" className="btn-ghost">

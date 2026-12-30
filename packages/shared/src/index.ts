@@ -248,6 +248,8 @@ export interface PrincipalDto {
   email: string | null;
   mfaEnabled: boolean;
   sessionKind: SessionKind;
+  /** the account's real creation date (the client used to fabricate "member since") */
+  createdAt: string;
 }
 
 export interface SessionDto {
@@ -265,7 +267,9 @@ export interface SessionDto {
 /* ================= مدیریت کاربران و کارمندان (Phase 1) ================= */
 /** پارامترهای مشترک لیست‌ها: صفحه‌بندی و جست‌وجو */
 export const pageQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  // page is capped: without a bound, a huge `page` made `skip` overflow Int32 and turn into an
+  // opaque 500 on deep offsets of public list routes
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 export type PageQuery = z.infer<typeof pageQuerySchema>;

@@ -11,6 +11,7 @@ const principal = (over: Partial<PrincipalDto> = {}): PrincipalDto => ({
   email: null,
   mfaEnabled: false,
   sessionKind: "STUDENT",
+  createdAt: "2026-12-01T00:00:00.000Z",
   ...over,
 });
 

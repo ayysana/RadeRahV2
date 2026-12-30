@@ -19,6 +19,7 @@ import { isStaff, useAuth } from "./auth";
 import { useCatalog, toSpecialCourse, type CatalogStatus } from "./catalog";
 import type { OrderDto, PaymentConfigDto, PaymentInitiatedDto, WalletDto } from "@raderah/shared";
 import { articleInputFor, toArticle, toEduFile } from "./library";
+import { safeUrl } from "./safeUrl";
 
 /* ================= تایپ‌ها ================= */
 export interface WalletTx {
@@ -84,7 +85,9 @@ export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
 /* ================= مشتق‌سازی کاربر از هویت واقعی ================= */
 export const deriveUser = (principal: PrincipalDto | null, record: User | undefined, enrolled: string[] = record?.enrolled ?? []): User | null => {
   if (!principal) return null;
-  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", enrolled: [], joined: Date.now() };
+  // the account's real creation date comes from the API now; Date.now() fabricated it before
+  const joined = principal.createdAt ? Date.parse(principal.createdAt) : (record?.joined ?? Date.now());
+  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", enrolled: [], joined };
   return {
     ...base,
     id: principal.id,
@@ -267,7 +270,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api<PaymentInitiatedDto>("payments", { method: "POST", body: { purpose: "WALLET_TOPUP", amountToman } });
       if (!res.payUrl) return "درگاه پیوند پرداخت نداد؛ دوباره تلاش کن.";
-      window.location.assign(res.payUrl); // ادامهٔ پرداخت در صفحهٔ درگاه
+      const payUrl = safeUrl(res.payUrl); // the same http(s) gate as every other outbound URL
+      if (!payUrl) return "پیوند درگاه نامعتبر است؛ با پشتیبانی تماس بگیر.";
+      window.location.assign(payUrl); // ادامهٔ پرداخت در صفحهٔ درگاه
       return null;
     } catch (e) {
       return errText(e, "اتصال به درگاه ممکن نشد.");
@@ -335,9 +340,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refreshLibrary,
 
     logout: () => {
-      void auth.logout();
-      setState((s) => ({ ...s, users: [] })); // the previous user's record does not outlive the session
-      toast("از حساب خارج شدی.", "info");
+      void (async () => {
+        try {
+          await auth.logout(); // throws when the server did NOT end the session (network/5xx)
+          setState((s) => ({ ...s, users: [] })); // the previous user's record does not outlive the session
+          toast("از حساب خارج شدی.", "info");
+        } catch {
+          toast("خروج انجام نشد؛ اینترنت را بررسی کن و دوباره تلاش کن (نشست سرور فعلاً باقی می‌ماند).", "err");
+        }
+      })();
     },
 
     setProfile: async (name, email) => {

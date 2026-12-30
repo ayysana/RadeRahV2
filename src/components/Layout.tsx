@@ -1,6 +1,8 @@
 import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useStore } from "../lib/store";
+import { useAuth } from "../lib/auth";
+import { api } from "../lib/api";
 import { money, fa } from "../lib/data";
 import { Avatar, IcBell, IcCheck, IcLogo, IcMenu, IcMsg, IcOut, IcWallet, IcX } from "../lib/ui";
 
@@ -213,6 +215,31 @@ function Nav() {
   );
 }
 
+/** The eNAMAD trust-seal link, only when the operator configured one in the public site settings. */
+function EnamadSeal() {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ "site.enamadUrl"?: unknown }>("settings")
+      .then((values) => {
+        const v = values?.["site.enamadUrl"];
+        setUrl(typeof v === "string" && v.trim() ? v.trim() : null);
+      })
+      .catch(() => setUrl(null));
+  }, []);
+  if (!url) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-5 inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-300 transition hover:border-turq hover:text-turq"
+      title="نشان اعتماد الکترونیکی (اینماد)"
+    >
+      نشان اینماد
+    </a>
+  );
+}
+
 function Footer() {
   return (
     <footer className="relative border-t border-slate-800 bg-ink2/60">
@@ -225,13 +252,9 @@ function Footer() {
           <p className="mt-4 max-w-xs text-sm leading-7 text-slate-400">
             پلتفرم آموزش تخصصی مهندسی برای دانش‌آموزان ریاضی و فیزیک؛ از دوره‌های تخصصی خودرو با مدرک معتبر تا فایل‌ها و مطالب آموزشی.
           </p>
-          <div className="mt-5 flex gap-2">
-            {["تلگرام", "اینستاگرام", "یوتیوب"].map((s) => (
-              <span key={s} className="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-300 transition hover:border-turq hover:text-turq">
-                {s}
-              </span>
-            ))}
-          </div>
+          {/* نشان اینماد فقط وقتی از تنظیمات سایت به آن پیوند داده شده باشد نشان داده می‌شود
+              (بدون ثبت واقعی نشان، جعل آن بدتر از نبودش است) */}
+          <EnamadSeal />
         </div>
         <div>
           <h4 className="font-display text-lg text-slate-100">دسترسی سریع</h4>
@@ -255,7 +278,12 @@ function Footer() {
           </ul>
         </div>
         <div>
-          <h4 className="font-display text-lg text-slate-100">با ما در تماس باش</h4>
+          <h4 className="font-display text-lg text-slate-100">قوانین</h4>
+          <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
+            <li><Link to="/privacy" className="transition hover:text-turq">حریم خصوصی</Link></li>
+            <li><Link to="/terms" className="transition hover:text-turq">قوانین و مقررات</Link></li>
+          </ul>
+          <h4 className="mt-6 font-display text-lg text-slate-100">با ما در تماس باش</h4>
           <ul className="mt-4 space-y-3 text-sm text-slate-400">
             <li>تهران، خیابان انقلاب، مجتمع آموزشی رَدِ راه، طبقهٔ ۴</li>
             <li dir="ltr" className="text-right">۰۲۱-۹۱۰۸۸۴۵۰</li>
@@ -268,6 +296,20 @@ function Footer() {
         © ۱۴۰۵ رَدِ راه — تمامی حقوق محفوظ است. ساخته‌شده با ♥ برای مهندسان آینده
       </div>
     </footer>
+  );
+}
+
+/** Auth boot problems (network/server) — recorded by the auth layer, finally rendered somewhere. */
+function AvailabilityBanner() {
+  const { loadError } = useAuth();
+  if (!loadError) return null;
+  return (
+    <div className="fixed inset-x-0 top-16 z-[60] bg-coral/90 px-4 py-2 text-center text-xs font-bold text-white">
+      {loadError} —{" "}
+      <button onClick={() => window.location.reload()} className="underline">
+        تلاش دوباره
+      </button>
+    </div>
   );
 }
 
@@ -312,6 +354,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <Shell>
       <Nav />
+      <AvailabilityBanner />
       <main>{children}</main>
       <Footer />
       <ToastHost />
