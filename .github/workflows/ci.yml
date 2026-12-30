@@ -328,44 +328,14 @@ jobs:
           set -eu
           out=$(docker run --rm raderah-api:ci node -e 'console.log(process.getuid())') && [ "$out" = "1000" ]
           docker run --rm -e NODE_ENV=production -e DATABASE_URL=mysql://x raderah-api:ci 2>&1 | grep -q "refused to start"
-      # both server-block templates name upstreams (api, garage): standalone containers need them to resolve
-      - name: Web image serves the SPA and health endpoint
-        run: |
-          set -eu
-          cid=$(docker run -d --rm --add-host api:127.0.0.1 --add-host garage:127.0.0.1 -p 8088:80 raderah-web:ci)
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8088/healthz && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8088/ | grep -q "رَدِ راه"
-          # presigned object-storage downloads: files.<name> is proxied to garage:3900 (nothing listens here → 502, not the SPA's 200)
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: files.localhost' http://127.0.0.1:8088/raderah/probe.bin)
-          [ "$code" = 502 ]
-          docker rm -f "$cid"
-      - name: Production TLS server blocks render and serve (both names, self-signed certificate)
-        run: |
-          set -eu
-          mkdir -p /tmp/raderah-certs && cd /tmp/raderah-certs
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=raderah.test" \
-            -addext "subjectAltName=DNS:raderah.test,DNS:files.raderah.test" \
-            -keyout privkey.pem -out fullchain.pem > /dev/null 2>&1
-          # nginx -t renders the RR_* template and checks every server block (its verdict is on stderr)
-          out=$(docker run --rm --add-host api:127.0.0.1 --add-host garage:127.0.0.1 \
-            -v /tmp/raderah-certs:/etc/nginx/certs:ro -e RR_SERVER_NAME=raderah.test -e RR_TLS_ENABLED=true \
-            raderah-web:ci nginx -t 2>&1 || true)
-          echo "$out" | grep -q "test is successful" || { echo "$out"; exit 1; }
-          cid=$(docker run -d --rm --add-host api:127.0.0.1 --add-host garage:127.0.0.1 \
-            -v /tmp/raderah-certs:/etc/nginx/certs:ro -p 8443:443 -p 8089:80 \
-            -e RR_SERVER_NAME=raderah.test -e RR_TLS_ENABLED=true raderah-web:ci)
-          for i in $(seq 1 20); do curl -fsSk https://127.0.0.1:8443/healthz && break; sleep 1; done
-          curl -fsSk https://127.0.0.1:8443/ | grep -q "رَدِ راه"
-          curl -fsSk https://127.0.0.1:8443/healthz | grep -qi strict-transport-security
-          # plain HTTP redirects to HTTPS for both names
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8089/)
-          [ "$code" = 301 ]
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: files.raderah.test' http://127.0.0.1:8089/)
-          [ "$code" = 301 ]
-          # files.<name> is proxied to the object store (nothing listens on garage:3900 here → 502, never the SPA)
-          code=$(curl -sk -o /dev/null -w '%{http_code}' --resolve files.raderah.test:8443:127.0.0.1 https://files.raderah.test:8443/raderah/probe.bin)
-          [ "$code" = 502 ]
-          docker rm -f "$cid"
+      # Real nginx inside the image, both server-block templates. The checks publish on fresh free loopback ports:
+      # the first version used fixed ports and curl on 127.0.0.1:8443 was answered by a foreign listener of the
+      # shared runner image ("SSL_ERROR_SYSCALL") — see scripts/ci/web-image-checks.sh. On failure the script
+      # prints the container state, its logs and the host listeners instead of the last curl message.
+      - name: "Web image — plain HTTP template: SPA, /healthz, files.<name> proxied"
+        run: scripts/ci/web-image-checks.sh http
+      - name: "Web image — production TLS template: both names, certificate, HSTS, redirects, files. proxy"
+        run: scripts/ci/web-image-checks.sh tls
       - name: Compose files are valid (dev + prod)
         run: |
           set -eu
