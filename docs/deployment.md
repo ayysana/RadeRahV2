@@ -42,6 +42,7 @@ public endpoint. The certificate must include both names (the `certbot` service 
 
 ```bash
 # start the stack once with RR_TLS_ENABLED=false ALLOW_INSECURE_TLS=1 scripts/deploy.sh --skip-backup  (private smoke test)
+# set CERTBOT_EMAIL=you@example.com in infra/.env.prod (needed only for this service), then:
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile certbot run --rm certbot
 # → /etc/letsencrypt inside ./certbot/conf ; then set RR_TLS_ENABLED=true and redeploy
 ./scripts/deploy.sh
