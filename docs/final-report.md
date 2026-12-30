@@ -87,6 +87,31 @@ config and credentials; real nginx 1.30.9 on both templates with the new asserti
 (none here): their first real run is the next CI run, which must be read the same way before anything here is
 called green.
 
+### 4.2 The repository-wide failure (December 30) — root causes and fixes
+
+After the branch was merged into `main` (`c2ce356`) and the three Dependabot *action* PRs were merged
+(`283484d`, `9382fbb`), **every** run — pushes to `main` and all four open npm Dependabot PRs
+(`#4`–`#8`) — failed in `api-tests` and `docker` while `lockfile`, `static`, `build`, `e2e`,
+`web-tests` and `audit` stayed green. Read job-by-job from the public job pages (per-step
+`data-conclusion`; raw logs need a login). Not causes: the action pins (all three v7 SHAs resolve to
+valid upstream tags — they are adopted in `df523f3` anyway) and Compose (both files validate on
+Compose v2.29.7–v2.39.4).
+
+| # | Root cause | Where it failed | Fix |
+| --- | --- | --- | --- |
+| A | `--health-cmd "/garage status"` runs through `/bin/sh` — the Garage image is a single static binary with **no shell at all**. The health check could never execute: exactly 5 s start-period + 30 × 2 s retries = **67 s to "unhealthy"**, on every run of every branch. | `api-tests` → "Start Garage …" (~67 s, constant), then all following steps skipped (migrate, drift check, 167 tests, storage smoke, both seeds) | `29f8bda`: no `--health-*` flags; readiness polled with `docker exec garage /garage status` (exec form runs the binary directly and inherits the env). A dead container fails fast with its state; failures print `::error` + state + logs. Verified with the real garage 2.6.0 binary + `infra/garage/garage.ci.toml`: healthy ~2 s, default key/bucket created, storage smoke passes end-to-end. |
+| B | `read -r code location < <(curl … -w '…')` — curl's `-w` output has **no trailing newline**, so `read` returns 1 at EOF; under `set -euo pipefail` the script **exited 1 with no message at all**. On a warm runner every real assertion passes within ~1 s, then the script dies at that line — matching the observed 1–2 s failure, the bare "Process completed with exit code 1" annotation, and 100 % determinism. Reproduced locally against the real nginx binary. | `docker` → "Web image — production TLS template …" (1–2 s), then the compose step skipped | `c84a2df`: capture with command substitution instead of `read`; openssl's stderr kept and its output files verified (a broken openssl no longer dies as a confusing `chmod` glob error); `nginx -t` output always printed; `die()` emits a `::error` annotation; cert dir 755; two back-to-back `free_port` calls can no longer return the same port. Verified end-to-end locally with the real nginx 1.30.9 from the image, both templates, certificate trusted via `--cacert` (never `-k`): `http` OK and `tls` OK, three consecutive runs. |
+| C | react and react-dom bumped **separately** by Dependabot PRs `#5`/`#8`: `@types/react-dom@19` requires `@types/react@^19` as a peer while the tree still pins `@types/react@18` (and vice versa) → `npm ci` fails everywhere with **ERESOLVE** (reproduced locally in both PRs' worktrees). | `#5`/`#8`: `npm ci` fails in 5 jobs; the docker job fails at "Build API runtime image" (same conflict inside the build) | `40b1bf6`: all four move in lockstep — react 19.3.1, react-dom 19.3.1, `@types/react` 19.3.4, `@types/react-dom` 19.3.0. |
+| D | (adopted, not broken) dotenv 18.0.10, globals 17.15.1 and the minor-and-patch group install cleanly — their PRs only failed through A and B. | `#6`, `#7`, `#4` | `fa526f2` adopts them so the four PRs can be closed once `main` contains this. |
+
+Local verification of everything the failing jobs run (PostgreSQL 17 + Redis 7 + Garage 2.6.0 real
+binaries, real nginx 1.30.9, no Docker available here): `npm ci` clean with zero lockfile drift ·
+23/23 web tests · `typecheck:all` · lint · `format:check` · production build · **167/167 API tests**
+· migration drift check ("No difference detected") · storage smoke against real Garage (put → get →
+signed link → delete → bucket check) · development seed idempotent (exactly one student) · production
+seed creates **0 accounts** · **10/10 E2E journeys on React 19** · web-image-checks `http` + `tls` ·
+compose dev+prod on v2.29.7–v2.39.4.
+
 ### Publishing the remaining commits
 
 `raderah-work-branch-ci-fixes.bundle` (delivered with this report) carries the whole branch, tip
@@ -98,6 +123,11 @@ git checkout work/raderah-complete-platform 2>/dev/null || git checkout -b work/
 git merge --ff-only FETCH_HEAD                            # fast-forward; never rebase or force
 git push origin work/raderah-complete-platform           # never merge into main; CI runs on the push
 ```
+
+Once that run is green, merge the branch into `main` as before, and the four open Dependabot PRs
+resolve themselves: `#5`/`#8` are superseded by `40b1bf6` (Dependabot closes them when `main`
+contains the same versions), `#6`/`#7`/`#4` by `fa526f2` — or close them manually with a reference
+to those commits.
 
 ## 5. External dependencies (credentials required before launch)
 
