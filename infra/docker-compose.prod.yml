@@ -35,6 +35,10 @@ services:
       start_period: 20s
     restart: unless-stopped
     stop_grace_period: 1m
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1536M }
+        reservations: { memory: 256M }
     networks: [backend]
     logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
 
@@ -61,6 +65,10 @@ services:
       retries: 12
     restart: unless-stopped
     read_only: false
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+        reservations: { memory: 64M }
     networks: [backend]
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
 
@@ -83,6 +91,10 @@ services:
       retries: 12
       start_period: 20s
     restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+        reservations: { memory: 128M }
     networks: [backend]
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
 
@@ -98,6 +110,10 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+        reservations: { memory: 128M }
     networks: [backend]
     logging: { driver: json-file, options: { max-size: "20m", max-file: "2" } }
 
@@ -136,9 +152,12 @@ services:
     environment:
       RR_SERVER_NAME: ${RR_SERVER_NAME:?}
       RR_TLS_ENABLED: ${RR_TLS_ENABLED:?}
+    # RR_BIND (default 0.0.0.0) publishes 80/443 on all interfaces. While TLS is off — the
+    # HTTP-mode first deploy — deploy.sh overrides it to 127.0.0.1 so the not-yet-secured stack
+    # is a private smoke test, not a public plaintext API (docs/deployment.md §3).
     ports:
-      - "80:80"
-      - "443:443"
+      - "${RR_BIND:-0.0.0.0}:80:80"
+      - "${RR_BIND:-0.0.0.0}:443:443"
     volumes:
       - ./certbot/conf:/etc/nginx/certs:ro
       - ./certbot/www:/var/www/certbot:ro
@@ -160,6 +179,7 @@ services:
 
   # certificate issuance/renewal (run on demand; set CERTBOT_EMAIL in infra/.env.prod first, see docs/deployment.md):
   #   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile certbot run --rm certbot
+  # Scheduled unattended renewal (cron) is scripted: scripts/renew-cert.sh — renew + reload + alert.
   certbot:
     image: certbot/certbot:v5.12.1
     profiles: ["certbot"]
@@ -187,6 +207,25 @@ services:
       - ./certbot/www:/var/www/certbot
     networks: [egress]
 
+  # ── optional monitoring stack (O2): bring up once with `--profile monitoring`, then configure in its UI ──
+  # Uptime-Kuma is a self-hosted uptime monitor with alerting (Telegram/e-mail/webhook). Give it:
+  #   a monitor for https://<RR_SERVER_NAME>/api/v1/health/ready (alert on non-200), and one for
+  #   https://<RR_SERVER_NAME>/healthz. It answers on 127.0.0.1:3001 — reach it through an SSH tunnel:
+  #   ssh -L 3001:127.0.0.1:3001 deploy@<host>  → http://127.0.0.1:3001
+  uptime-kuma:
+    image: louislam/uptime-kuma:1.23.16
+    profiles: ["monitoring"]
+    volumes:
+      - uptime-kuma-data:/app/data
+    ports:
+      - "127.0.0.1:3001:3001"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+    networks: [backend, egress]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
 networks:
   backend:
     internal: true # data services: no route to the internet
@@ -196,3 +235,4 @@ volumes:
   pgdata:
   redis-data:
   garage-data:
+  uptime-kuma-data:

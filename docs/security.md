@@ -77,7 +77,7 @@ performs the comprehensive review and lists the verification results.
 | **`/spotx` hardening**: public but rate limited per IP (outbound request per call), cookie value must be lowercase hex (forwarded verbatim, nothing else), a still-valid cookie needs no outbound call, `Secure` in production, `SameSite=Lax`, host-only unless `COOKIE_DOMAIN`, never HttpOnly (required by the player) | `spotplayer.controllers.ts` | `spotplayer.integration.test.ts` |
 | **Licence key exposure**: sealed at rest; returned only to its owner on an active enrolment; the admin list never contains it; a cancelled enrolment or a suspended account closes the page and blocks the licence | `licences.service.ts`, `learning.service.ts`, `users.admin.controller.ts` | `spotplayer.integration.test.ts` |
 | **Progress cannot be faked by a single request**: presence heartbeat with a 60 s gap cap and a 15 s grace, 90 % completion, permanent completion | `learning.service.ts` | `learning.integration.test.ts` |
-| **Personal data sent to SpotPlayer** (required by its API): learner full name and phone as the licence watermark; documented in the privacy notice of the deployment | `licences.service.ts` | manual |
+| **Personal data sent to SpotPlayer** (required by its API): learner full name and phone (or e-mail for staff) as the licence watermark; documented in the privacy notice — the live page `/#/privacy` | `licences.service.ts` | manual |
 | CSP allows the player script/styles from `app.spotplayer.ir` and connections to `*.spotplayer.ir`; **must be re-checked with real credentials** (the player's actual endpoints may differ) | `infra/nginx/snippets/security-headers.conf` | manual |
 
 ## Phase 4 — file uploads, object storage and the articles CMS (implemented and tested)
@@ -111,7 +111,7 @@ Not in this phase (by design): virus scanning of uploads (uploads are staff-only
 | **Callback hardening**: public but Origin-exempt only by path, rate limited per IP (each call costs an outbound request), reference validated (≤ 120 chars), our echoed `gatewayOrderId` must match for IDPay, unknown references land on a generic error page without distinguishing "unknown" from "belongs to someone else" | `billing.controllers.ts`, `auth.constants.ts` | `billing.integration.test.ts` |
 | **Ownership**: payments, orders and invoices are readable by their owner (staff with `finance.*` for administration) only; staff sessions have no wallet (`403`); all administration is RBAC-protected and audited (`billing.*` actions); a manual refund is recorded as such — money is never claimed to have moved | controllers, `audit` | `billing.integration.test.ts` |
 | **Credentials**: `ZARINPAL_MERCHANT_ID` / `IDPAY_API_KEY` travel only in the outbound body/headers and are never logged, echoed or included in errors | `gateways.ts` | `gateways.test.ts` |
-| **Personal data sent to gateways**: the learner's mobile (as the gateways' fraud-check hint) and the purchase description; documented for the privacy notice | `payments.service.ts` | manual |
+| **Personal data sent to gateways**: the learner's mobile (as the gateways' fraud-check hint) and the purchase description; documented in the privacy notice — the live page `/#/privacy` | `payments.service.ts` | manual |
 
 Not in this phase: refunds *through the gateway's own API* are not implemented (ZarinPal refunds need panel-side permission, IDPay has no refund endpoint) — staff refunds either return the money to the wallet or are recorded as manual refunds; settlements are handled in the gateway panels. 🟡 The real gateways were not exercised (no merchant account): both adapters are implemented and tested against the published contracts only.
 
@@ -167,11 +167,11 @@ regression test (suite in brackets). Status is the state of **this** commit.
 | A7 | Low | nginx's strict auth rate zone skipped `/api/v1/staff/auth/` and was case-bypassable. | One case-insensitive regex location covers both auth trees. | review (`locations.conf`), CI |
 | A8 | Low | Session cookies used a registrable `Domain` (`COOKIE_DOMAIN=raderah.ir`), so a cookie planted by any subdomain could shadow the real session. | Production issues `__Host-` cookies (no `Domain`, `Secure`, `Path=/`); `COOKIE_DOMAIN` must be empty in production (refused at boot); the API and web read both names. | `cookie-names.test.ts`, `env.test.ts`, `src/lib/api.test.ts` |
 | A9 | Info | Exception filter logged full URLs with query strings; audit sanitizer masked only the top level; exception filter registered twice; callback Origin exemption lacked a trailing slash; `@Public()` combined with a restriction would silently disable it; web nginx container ran with full capabilities. | Path-only logging; recursive sanitizer; one registration; exact prefix; fail-closed guard (403 + error log); `cap_drop: ALL` + four capabilities + `no-new-privileges`. | `audit.sanitize.test.ts`, `cookie-names.test.ts`, review |
-| C1 | Medium | Staff-stored URLs (`course.link`, lesson `externalUrl`) and Markdown links reached `href`/`window.open` without a scheme check — `javascript:` would run in the site origin wherever the CSP is absent (dev/preview, any non-nginx proxy). | Server: every stored link must be absolute `http(s)` (`httpUrl` schema); web: `safeUrl()` is the only way into `href`/`window.open` (Markdown links, course links, lessons). | `learning.integration.test.ts`, `src/lib/safeUrl.test.ts` |
+| C1 | Medium | Staff-stored URLs (`course.link`, lesson `externalUrl`) and Markdown links reached `href`/`window.open` without a scheme check — `javascript:` would run in the site origin wherever the CSP is absent (dev/preview, any non-nginx proxy). | Server: every stored link must be absolute `http(s)` (`httpUrl` schema); web: `safeUrl()` gates every outbound URL — Markdown links **and figure images**, article covers, course links (`window.open` too), lesson links and the gateway `payUrl` redirects. (Amended in the pre-deployment review: the earlier wording claimed only the Markdown/course paths; the payment redirects and image sinks are covered since.) | `learning.integration.test.ts`, `src/lib/safeUrl.test.ts` |
 | C2 | Low | The file *update* schema dropped the `http(s)` refine; uploaded files' `mimeType`/`sizeBytes`/`format` were editable. | One refined schema for create and update; uploaded files keep the metadata of their bytes. | `library.integration.test.ts` |
 | C3 | Low | Names, e-mails and phones of everyone who signed in on the device stayed in `localStorage` after logout. | Nothing personal is persisted (identity always comes from `/auth/me`); records left by earlier builds are discarded; logout clears the in-memory record. | review (`src/lib/store.tsx`) |
 | C4 | Low | Reviews were accepted from cancelled enrolments and for hidden courses; the public review list ignored visibility. | Live enrolment (`ACTIVE`/`COMPLETED`) in a visible course; `/courses/:id/reviews` → `404` for drafts/archived. | `learning.integration.test.ts` |
-| C5 | Info | Route parameters were interpolated into API paths without encoding. | `encodeURIComponent` on every id. | review |
+| C5 | Info | Route parameters were interpolated into API paths without encoding. | The actual control is server-side: every id is a zod-validated bounded string (slug or cuid, length-capped) before it ever reaches a query, so no injection is possible. `encodeURIComponent` is applied on some call sites only (≈6 of ~30 as re-verified in the pre-deployment review); the ids' validated formats make the rest inert. This row previously claimed more than the code did. | review |
 | C6 | Info | A licence revoked by a self-cancel stayed revoked after re-enrolling (no access gained; a self-DoS). | Re-enrolment restores a licence revoked as `enrolment`; staff revocations (`staff`, `suspension`) stay until staff restore it (`revokeReason` column). | `spotplayer.integration.test.ts` |
 | S1 | **Critical (dependency)** | `fast-xml-parser` ≤ 5.12 (XML entity-expansion DoS) reached production through the pinned AWS S3 SDK 3.954. | `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` → 3.1199.0; the S3 driver re-verified against Garage (`scripts/storage-smoke.mjs`). | `npm audit` (0 critical), smoke script |
 | S2 | High (dev) | `vite` ≤ 6.4.5 (network-exposed dev server RCE) and React Router 6 advisories (open redirect in `Link`/`navigate`, ReDoS in `matchPath`). | Vite 6.4.6; React Router 7.18.8 (declarative API unchanged; `future` flags are defaults now) — browser smoke of every route. | `npm audit`, web tests, browser |
@@ -196,3 +196,79 @@ regression test (suite in brackets). Status is the state of **this** commit.
 | **Deploy and rollback remain non-destructive**: `deploy.sh` exports `GIT_SHA` (so `APP_VERSION`/image label are real), verifies object storage after every deploy, and the backup it takes first is written under a `.partial` name until `pg_dump` succeeded and the archive's table of contents parsed; the object-store archive is taken with Garage stopped (consistent copy) and Garage is restarted by an EXIT trap even on failure. | `scripts/*.sh` | `bash -n`; reviewed line by line |
 | **Least privilege of the API container**: it still receives the whole `.env.prod` through `env_file` (including the Garage admin/RPC secrets, which it never uses). Accepted for the single-host launch: splitting the file would add a second secret file to manage; a compromised API could reach Garage's admin API on the internal network either way. Documented in `environment-variables.md`. | `infra/docker-compose.prod.yml` | – |
 
+
+## Phase 11 — pre-deployment review (2026-12-31): fixes and operational additions
+
+An independent pre-deployment review (deployment path, operations, correctness) was worked through in full.
+Everything below is part of this commit; the numbered items refer to that review.
+
+**Deployment blockers (its §2):** the TLS template now loads the certificate from certbot's actual
+`live/<domain>/` layout (D1); both templates serve `/.well-known/acme-challenge/` so issuance works in
+HTTP mode and renewal works afterwards, on both names (D2); `deploy.sh` builds the `migrate` image with
+`api`/`web` — new migrations can never be silently skipped (D3); the API's environment validation runs as
+a **pre-flight** inside the freshly built image (`dist/src/scripts/check-config.js`) before anything on
+the running stack is touched (D4); the runbook checks out `main` (D5). The HTTP-mode first deploy
+publishes on `127.0.0.1` only (`RR_BIND`), and the `:80` default server drops unknown Host headers
+instead of echoing them into a redirect.
+
+**Operations (its §3):** unattended certificate renewal (`scripts/renew-cert.sh` + cron) with nginx reload
+and served-expiry verification (O1); monitoring/alerting — dead-man's-switch pings from every cron job
+(`HEALTHCHECK_PING_URL`), disk-headroom checks in `deploy.sh`/`backup.sh`, an optional `--profile
+monitoring` Uptime-Kuma, and `docs/monitoring.md` (O2); the documented backup cron now runs as the
+`deploy` user with its own log (O3); a failing object-storage archive step fails the backup instead of
+printing "backup complete" over a missing file (O4); backups can be GPG-encrypted
+(`BACKUP_GPG_RECIPIENT`) and copied off-site per artifact (`BACKUP_OFFSITE_CMD`) — restore drills are the
+documented procedure, and `restore.sh` decrypts `.gpg` and cross-checks the backup's image manifest (O5);
+a staging host section is in the runbook (O6); every compose service has CPU/memory limits and a dangling-
+image prune policy after deploys (O7); the dependency audit fails CI on critical/high advisories in the
+**production** tree (O8); Trivy scans the built images in CI and Dependabot covers Docker base images, and
+host hardening (unattended-upgrades, Docker log rotation, the ufw-bypass note) is documented (O9);
+nginx timeouts are explicit and `limit_conn` moved to the http level (O10); `.dockerignore` patterns are
+depth-correct so `infra/.env.prod`, `infra/certbot/` and `backups/` no longer travel with the build
+context (O11).
+
+**Correctness bugs (its §4):** staff/refund cancellations of enrolments are durable
+(`enrollments.cancelledBy` + audited re-activation; only a **new** payment after the cancellation — a
+re-purchase — re-opens access) (B1); broadcast e-mail is exactly-once (`mail_log.claimedAt` compare-and-set,
+SENT rows are never resent) (B2); logout failure surfaces an error instead of a success toast over a live
+server session (B3); the admin article editor fetches the real body from the detail endpoint (B4);
+reconciliation (order expiry + paid-order repair) runs also when online payments are disabled (B5);
+upload bodies are pre-auth-checked (Content-Length 413, cookie-less 401) before any buffering (B6);
+ADMIN↔ADMIN role changes are SUPER_ADMIN-only in both directions (B7); demoting staff to STUDENT requires
+a phone and clears the staff credentials (B8); un-suspending restores the licences the suspension revoked
+(B9); the SpotPlayer watermark uses the decrypted e-mail, never the ciphertext (B10); a student profile
+e-mail cannot pre-claim an address a pending invitation carries, and acceptance fails with a clear
+conflict instead of a raw P2002 (B11); invitation revocation follows role scope (B12); `audit_logs` is
+append-only at the DB level like the wallet ledger (B13); a maintenance tick prunes expired one-time rows,
+the mail log and old sessions (B14); the C1/C5 wording above matches the code (B15); `page` is capped so
+`skip` cannot overflow Int32 (B16); the public article list reads stored reading stats instead of loading
+every 200 KB body, and `/me/enrollments` is batched (B17); public health no longer discloses
+version/environment (B18); course edits are audited with before/after values (B19); licence issuance is a
+single compare-and-set (B20); the transaction retry recognizes Prisma's `P2034` and `completeProfile`'s
+audit row moved outside the retried transaction (B21); a VIDEO item without a duration no longer
+self-completes, min/max top-up settings are cross-validated on write (B22).
+
+**Legal/privacy (its §6):** the privacy policy and terms exist as live pages (`/#/privacy`, `/#/terms`),
+linked from the footer; the data-removal path is the documented anonymisation procedure below; the eNAMAD
+seal renders from the public site settings only when configured.
+
+**Personal data removal — the anonymisation procedure (referenced by docs/backup-and-recovery.md):**
+
+1. The requester proves control of the account (they are signed in) or of a contact channel on it.
+2. Staff with `users.manage` — within role scope (an `ADMIN` may anonymise students only) — call
+   `POST /api/v1/users/:id/anonymize`. The API erases in place: full name → `کاربر حذف‌شده <id>`,
+   sealed phone and e-mail → NULL, password hash, TOTP secrets and recovery codes removed, sessions
+   revoked (`anonymized`), in-app notifications deleted. The action is audited (`user.anonymized`).
+3. SpotPlayer licences are revoked first (`account anonymized`), so vendor-side playback ends.
+4. What deliberately remains, and why: **financial records** (invoices, wallet ledger, orders,
+   payments — legal/tax retention; both tables are append-only at the database level), the **audit
+   trail** (append-only; already sanitized), and the enrolment rows (progress history tied to the
+   account id, no identifiers). Any outstanding wallet balance is resolved by the finance flow before
+   the anonymisation is accepted — that is a business decision, not a technical one.
+5. Retention of one-time data is automated: OTP rows, MFA challenges and the mail log are pruned by the
+   maintenance tick; sessions 30 days after expiry/revocation.
+
+**Audit-log retention (append-only by trigger):** audit rows are kept indefinitely by default. When the
+operator decides to archive-and-purge (e.g. an annual export), the only sanctioned path is deliberate
+maintenance with the session-local switch — `SET raderah.allow_maintenance = 'on'` — exactly as the
+integration tests reset their tables; the application itself never sets it.

@@ -286,12 +286,22 @@ export class ContentService {
       data,
       include: { category: true, major: true },
     });
+    // audit with the VALUES, not only the field names — an EDITOR can change price/spotCourseIds
+    // (content authority), so the trail must carry the actual before/after: a price change with
+    // no values in the audit row is an accusation nobody can verify afterwards
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of Object.keys(patch)) {
+      if (key === "id") continue;
+      const from = (course as unknown as Record<string, unknown>)[key];
+      const to = (updated as unknown as Record<string, unknown>)[key];
+      if (JSON.stringify(from) !== JSON.stringify(to)) changes[key] = { from, to };
+    }
     this.log(
       AuditAction.CONTENT_COURSE_UPDATED,
       actor,
       "course",
       id,
-      { fields: Object.keys(patch), status: updated.status },
+      { fields: Object.keys(patch), changes, status: updated.status },
       req,
     );
     return this.catalog.course(id, undefined, true);

@@ -229,6 +229,22 @@ describe("licences follow enrolments", () => {
     expectStatus(await withSession(api.patch(`/api/v1/users/${me}`), admin).send({ status: "SUSPENDED" }), 200);
     expect((await rowsFor(me))[0]!.status).toBe("REVOKED");
   });
+
+  it("un-suspending the account restores the licences the suspension revoked", async () => {
+    await linkCourse();
+    const admin = await createStaff(app, api, "admin2@example.com", "ADMIN");
+    const student = await signInStudent(app, api, "09120000002");
+    await withSession(api.post(`/api/v1/courses/${COURSE}/enroll`), student).send({});
+    const me = (await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(student))).body.data.user.id as string;
+    // suspend → the licence is revoked as "suspension"
+    expectStatus(await withSession(api.patch(`/api/v1/users/${me}`), admin).send({ status: "SUSPENDED" }), 200);
+    expect((await rowsFor(me))[0]!.status).toBe("REVOKED");
+    expect((await rowsFor(me))[0]!.revokeReason).toBe("suspension");
+    // un-suspend → the licence the suspension took comes back on its own (staff-revoked ones stay;
+    // a licence revoked by a staff decision never comes back automatically — see the test below)
+    expectStatus(await withSession(api.patch(`/api/v1/users/${me}`), admin).send({ status: "ACTIVE" }), 200);
+    expect((await rowsFor(me))[0]!.status).toBe("ACTIVE");
+  });
 });
 
 describe("/spotx (web player cookie sync)", () => {

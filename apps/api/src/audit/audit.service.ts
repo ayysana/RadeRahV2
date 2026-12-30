@@ -23,6 +23,8 @@ export const AuditAction = {
   USER_PASSWORD_CHANGED: "user.password_changed",
   USER_MFA_ENROLLED: "user.mfa_enrolled",
   USER_MFA_RESET: "user.mfa_reset",
+  /** personal data erased in place (privacy/GDPR-style removal request) — the audit row itself is kept */
+  USER_ANONYMIZED: "user.anonymized",
   STAFF_INVITED: "staff.invited",
   STAFF_INVITATION_REVOKED: "staff.invitation_revoked",
   STAFF_INVITATION_ACCEPTED: "staff.invitation_accepted",
@@ -42,6 +44,7 @@ export const AuditAction = {
   /* learning — Phase 2 */
   ENROLLMENT_CREATED: "learning.enrollment_created",
   ENROLLMENT_CANCELLED: "learning.enrollment_cancelled",
+  ENROLLMENT_REACTIVATED: "learning.enrollment_reactivated",
   ENROLLMENT_STATUS_CHANGED: "learning.enrollment_status_changed",
   COURSE_COMPLETED: "learning.course_completed",
   REVIEW_SUBMITTED: "learning.review_submitted",

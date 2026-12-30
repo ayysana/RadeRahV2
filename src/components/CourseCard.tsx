@@ -43,7 +43,10 @@ export default function CourseCard({
 
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-400">
             <span className="flex items-center gap-1.5"><IcClock className="h-4 w-4 text-turq" />{fa(course.hours)} ساعت آموزش</span>
-            <span className="flex items-center gap-1.5"><IcCap className="h-4 w-4 text-turq" />مدرک معتبر ایران‌خودرو</span>
+            {/* the certificate claim comes from THIS course's data — not a hardcoded brand */}
+            {course.certificate && (
+              <span className="flex items-center gap-1.5"><IcCap className="h-4 w-4 text-turq" />{course.certificate}</span>
+            )}
           </div>
 
           {!compact && (

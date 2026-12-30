@@ -73,6 +73,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 }
 
-const TRANSIENT_CODES = new Set(["40001", "40P01"]); // serialization_failure, deadlock_detected
+// serialization_failure / deadlock_detected arrive from the pg driver as raw SQLSTATEs and from
+// Prisma as P2034 — both spellings mean "retry once"; keying only on the raw codes made the retry
+// below fire only for the driver-shaped errors (i.e. in practice never).
+const TRANSIENT_CODES = new Set(["40001", "40P01", "P2034"]);
 const isTransientRetryable = (e: unknown): boolean =>
   typeof e === "object" && e !== null && TRANSIENT_CODES.has(String((e as { code?: string }).code));

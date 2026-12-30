@@ -11,6 +11,14 @@ upstream raderah_garage {
 }
 
 # ---- HTTP :80 → HTTPS (ACME http-01 challenges stay on HTTP; both names share the certificate) ----
+# Unknown Host headers land in the default server and are dropped: the 301 below may only ever
+# name one of OUR two hosts (a host-header-injected open redirect otherwise).
+server {
+  listen 80 default_server;
+  listen [::]:80 default_server;
+  server_name _;
+  return 404;
+}
 server {
   listen 80;
   listen [::]:80;
@@ -20,13 +28,15 @@ server {
 }
 
 # ---- HTTPS :443 — SPA + reverse proxy ----
+# certbot writes live/<domain>/fullchain.pem under the mounted ./certbot/conf (the same directory
+# is /etc/nginx/certs here): the template must follow that layout, exactly as scripts/ci/web-image-checks.sh lays it out.
 server {
   listen 443 ssl;
   listen [::]:443 ssl;
   http2 on;
   server_name ${RR_SERVER_NAME};
-  ssl_certificate     /etc/nginx/certs/fullchain.pem;
-  ssl_certificate_key /etc/nginx/certs/privkey.pem;
+  ssl_certificate     /etc/nginx/certs/live/${RR_SERVER_NAME}/fullchain.pem;
+  ssl_certificate_key /etc/nginx/certs/live/${RR_SERVER_NAME}/privkey.pem;
   ssl_protocols TLSv1.2 TLSv1.3;
   ssl_prefer_server_ciphers off;
   ssl_session_cache shared:SSL:10m;
@@ -44,8 +54,8 @@ server {
   listen [::]:443 ssl;
   http2 on;
   server_name files.${RR_SERVER_NAME};
-  ssl_certificate     /etc/nginx/certs/fullchain.pem; # covers both names (certbot -d … -d files.…)
-  ssl_certificate_key /etc/nginx/certs/privkey.pem;
+  ssl_certificate     /etc/nginx/certs/live/${RR_SERVER_NAME}/fullchain.pem; # covers both names (certbot -d … -d files.…)
+  ssl_certificate_key /etc/nginx/certs/live/${RR_SERVER_NAME}/privkey.pem;
   ssl_protocols TLSv1.2 TLSv1.3;
   ssl_prefer_server_ciphers off;
   ssl_session_cache shared:SSL:10m;

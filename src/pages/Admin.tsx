@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import type {
   AdminUserListItemDto,
+  ArticleDto,
   CourseDto,
   CourseItemDto,
   CourseItemKind,
@@ -15,6 +16,7 @@ import type {
 import { ROLE_PERMISSIONS } from "@raderah/shared";
 import { FILE_CATS, FILE_FORMATS, type EduFile } from "../lib/learn";
 import { ARTICLE_CATS, type Article } from "../lib/articles";
+import { toArticle } from "../lib/library";
 import { fa, jDate, uid } from "../lib/data";
 import { ApiError, api, apiPaged } from "../lib/api";
 import { useStore, type LibraryFile } from "../lib/store";
@@ -236,8 +238,27 @@ export default function Admin() {
 
   /* ---------- مقاله ---------- */
   const openArticle = (a?: Article) => {
-    if (a) { setArticleForm({ ...a }); setArticleIsNew(false); }
-    else {
+    if (a) {
+      setArticleIsNew(false);
+      // the LIST never carries the body (reading stats are stored columns now) — the editor
+      // opens with the real body fetched from the detail endpoint, or editing showed an empty
+      // editor whose save would overwrite the real body with "" / a 20-char stub
+      setArticleForm({ ...a });
+      const id = a.id;
+      void api<ArticleDto>(`articles/${encodeURIComponent(id)}`)
+        .then((d) =>
+          setArticleForm((x) =>
+            x && x.id === id
+              ? {
+                  ...x,
+                  // toArticle() re-maps the fresh DTO wholesale (status, kicker, covers, …)
+                  ...toArticle(d),
+                }
+              : x,
+          ),
+        )
+        .catch((e: ApiError) => toast(e.message || "خواندن متن مقاله ممکن نشد.", "err"));
+    } else {
       setArticleIsNew(true);
       setArticleForm({ id: uid(), title: "", intro: "", body: "", author: "", authorRole: "", category: ARTICLE_CATS[0], date: Date.now(), tags: [] });
     }

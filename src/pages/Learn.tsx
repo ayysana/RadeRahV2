@@ -4,6 +4,7 @@ import { FILE_CATS, FILE_FORMATS, type FileFormat } from "../lib/learn";
 import { ARTICLE_CATS, readingTime, type Article } from "../lib/articles";
 import { fa, jDate } from "../lib/data";
 import { useStore } from "../lib/store";
+import { safeUrl } from "../lib/safeUrl";
 import { ApiError, api } from "../lib/api";
 import { toArticle } from "../lib/library";
 import type { ArticleDto } from "@raderah/shared";
@@ -246,9 +247,9 @@ function ArticleCard({ a, delay = 0, big = false }: { a: Article; delay?: number
       >
         {/* جلد مقاله */}
         <div className={`relative overflow-hidden ${big ? "h-52 lg:h-auto lg:w-2/5" : "h-44"}`}>
-          {a.cover ? (
+          {safeUrl(a.coverSmall ?? a.cover) ? (
             <img
-              src={a.coverSmall ?? a.cover}
+              src={safeUrl(a.coverSmall ?? a.cover)}
               alt={a.coverAlt ?? a.title}
               className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
               loading="lazy"
@@ -449,10 +450,10 @@ export function ArticleDetail() {
           <p className="mt-6 border-r-2 border-saff pr-4 text-base leading-9 text-slate-300">{a.intro}</p>
 
           {/* جلد */}
-          {a.cover && (
+          {a.cover && safeUrl(a.cover) && (
             <figure className="mt-8">
               <img
-                src={a.cover}
+                src={safeUrl(a.cover)}
                 alt={a.coverAlt ?? a.title}
                 className="w-full rounded-2xl border border-slate-800 object-cover"
                 loading="lazy"

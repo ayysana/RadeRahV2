@@ -24,7 +24,39 @@ export function configureHttp(app: INestApplication, config: AppConfigService): 
   app.use(helmet({ contentSecurityPolicy: false })); // CSP is enforced by nginx on the web origin
   app.use(cookieParser());
   app.use((req: Request, res: Response, next: NextFunction) => new RequestIdMiddleware().use(req, res, next));
-  // file uploads arrive as raw bodies (metadata in the query string); everything else stays JSON-only
+  // file uploads arrive as raw bodies (metadata in the query string); everything else stays JSON-only.
+  // Express middleware runs BEFORE the Nest auth guard, so two cheap pre-auth checks reject what
+  // must never be buffered in the first place: an oversized upload (413 from Content-Length alone,
+  // before a single byte is read) and a request with no session cookie at all (401) — an
+  // unauthenticated visitor could otherwise make the API buffer up to UPLOAD_MAX_MB per request.
+  app.use(apiPath("files/upload"), (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === "OPTIONS") {
+      next(); // CORS preflight carries no cookies — the CORS layer answers it
+      return;
+    }
+    const declared = Number(req.headers["content-length"] ?? 0);
+    if (!Number.isFinite(declared) || declared > config.env.UPLOAD_MAX_MB * 1024 * 1024) {
+      res.status(413).json({
+        error: {
+          code: "PAYLOAD_TOO_LARGE",
+          message: "حجم ارسال بیشتر از حد مجاز است.", // the same text the JSON/express limit answers with
+          requestId: res.getHeader(REQUEST_ID_HEADER) ?? undefined,
+        },
+      });
+      return;
+    }
+    if (!req.headers.cookie) {
+      res.status(401).json({
+        error: {
+          code: "UNAUTHENTICATED",
+          message: "برای ادامه وارد حساب شو.",
+          requestId: res.getHeader(REQUEST_ID_HEADER) ?? undefined,
+        },
+      });
+      return;
+    }
+    next();
+  });
   app.use(
     apiPath("files/upload"),
     express.raw({ type: () => true, limit: config.env.UPLOAD_MAX_MB * 1024 * 1024 }),

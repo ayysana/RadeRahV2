@@ -56,6 +56,9 @@ export class SettingsService implements OnModuleInit, OnModuleDestroy {
         [def.key]: parsed.error.issues[0]?.message ?? "invalid",
       });
     }
+    // cross-field rules: each valid on its own, invalid as a pair (every top-up would otherwise be
+    // rejected with a confusing "between 50000 and 10000 toman" message, or accepted never)
+    await this.assertCrossFieldRules(name, parsed.data as number);
     await this.prisma.systemSetting.upsert({
       where: { key: def.key },
       create: {
@@ -70,6 +73,18 @@ export class SettingsService implements OnModuleInit, OnModuleDestroy {
     });
     this.cache.delete(def.key);
     return parsed.data as SettingValue<K>;
+  }
+
+  /** min-topup must never exceed max-topup — checked against the CURRENT value of the other side. */
+  private async assertCrossFieldRules(name: SettingDefKey, value: number): Promise<void> {
+    if (name !== "PAYMENT_MIN_TOPUP_TOMAN" && name !== "PAYMENT_MAX_TOPUP_TOMAN") return;
+    const min = name === "PAYMENT_MIN_TOPUP_TOMAN" ? value : await this.get("PAYMENT_MIN_TOPUP_TOMAN");
+    const max = name === "PAYMENT_MAX_TOPUP_TOMAN" ? value : await this.get("PAYMENT_MAX_TOPUP_TOMAN");
+    if (min > max) {
+      throw invalid("حداقل شارژ نمی‌تواند از حداکثر بیشتر باشد.", {
+        "payment.minTopupToman": `حداقل (${min}) نباید از حداکثر (${max}) بیشتر شود`,
+      });
+    }
   }
 
   /** All settings (admin view). */

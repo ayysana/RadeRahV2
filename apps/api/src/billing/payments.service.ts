@@ -128,7 +128,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    if (!this.gateway) return;
+    // the reconciliation tick runs even with online payments OFF: it also owns order hygiene
+    // (expirePending/deliverPending). With PAYMENT_PROVIDER=disabled no payments exist, so the
+    // gateway loops below simply never find rows — but abandoned orders are still closed and
+    // paid-but-undelivered orders are still repaired.
     this.timer = setInterval(() => void this.reconcile(), RECONCILE_INTERVAL_MS);
     this.timer.unref();
   }
@@ -641,53 +644,61 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     return { name: user.fullName, phoneEnc: user.phone };
   }
 
-  /** Open payments are re-verified with the gateway; this also covers learners who never returned. */
+  /**
+   * Open payments are re-verified with the gateway; this also covers learners who never returned.
+   * Order hygiene (expirePending/deliverPending) runs on every tick — also when online payments
+   * are disabled on this deployment (there are simply no payment rows to re-verify then).
+   */
   async reconcile(): Promise<{ checked: number }> {
-    if (!this.gateway || this.ticking) return { checked: 0 };
+    if (this.ticking) return { checked: 0 };
     this.ticking = true;
     try {
-      const now = Date.now();
-      const open = await this.prisma.payment.findMany({
-        where: {
-          status: "PENDING",
-          authority: { not: null },
-          initiatedAt: {
-            gte: new Date(now - RECONCILE_MAX_AGE_MS),
-            lte: new Date(now - RECONCILE_MIN_AGE_MS),
+      let checked = 0;
+      if (this.gateway) {
+        const now = Date.now();
+        const open = await this.prisma.payment.findMany({
+          where: {
+            status: "PENDING",
+            authority: { not: null },
+            initiatedAt: {
+              gte: new Date(now - RECONCILE_MAX_AGE_MS),
+              lte: new Date(now - RECONCILE_MIN_AGE_MS),
+            },
           },
-        },
-        orderBy: { initiatedAt: "asc" },
-        take: RECONCILE_BATCH,
-      });
-      for (const payment of open) {
-        try {
-          await this.verifyAndSettle(payment, "reconcile", SYSTEM_REQ);
-        } catch (e) {
-          this.log.warn(`reconcile: payment ${payment.id} — ${(e as Error).message}`);
+          orderBy: { initiatedAt: "asc" },
+          take: RECONCILE_BATCH,
+        });
+        for (const payment of open) {
+          try {
+            await this.verifyAndSettle(payment, "reconcile", SYSTEM_REQ);
+          } catch (e) {
+            this.log.warn(`reconcile: payment ${payment.id} — ${(e as Error).message}`);
+          }
         }
-      }
-      // open payments past their window: one last verification, then the gateway's answer is final
-      const stale = await this.prisma.payment.findMany({
-        where: {
-          status: "PENDING",
-          authority: { not: null },
-          initiatedAt: { lt: new Date(now - PAYMENT_TTL_MS) },
-        },
-        orderBy: { initiatedAt: "asc" },
-        take: RECONCILE_BATCH,
-      });
-      for (const payment of stale) {
-        try {
-          await this.verifyAndSettle(payment, "reconcile", SYSTEM_REQ);
-        } catch (e) {
-          this.log.warn(`reconcile: stale payment ${payment.id} — ${(e as Error).message}`);
+        // open payments past their window: one last verification, then the gateway's answer is final
+        const stale = await this.prisma.payment.findMany({
+          where: {
+            status: "PENDING",
+            authority: { not: null },
+            initiatedAt: { lt: new Date(now - PAYMENT_TTL_MS) },
+          },
+          orderBy: { initiatedAt: "asc" },
+          take: RECONCILE_BATCH,
+        });
+        for (const payment of stale) {
+          try {
+            await this.verifyAndSettle(payment, "reconcile", SYSTEM_REQ);
+          } catch (e) {
+            this.log.warn(`reconcile: stale payment ${payment.id} — ${(e as Error).message}`);
+          }
         }
+        checked = open.length;
       }
       const expiredOrders = await this.orders.expirePending();
       const delivered = await this.orders.deliverPending();
       if (expiredOrders || delivered)
         this.log.log(`reconcile: ${expiredOrders} expired orders closed, ${delivered} paid orders delivered`);
-      return { checked: open.length };
+      return { checked };
     } catch (e) {
       this.log.error(`reconcile tick failed: ${(e as Error).message}`);
       return { checked: 0 };

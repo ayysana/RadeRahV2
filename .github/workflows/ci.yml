@@ -1,9 +1,9 @@
-# RadeRah CI — runs on every push and pull request (development happens on work/raderah-complete-platform).
+# RadeRah CI — runs on every push and pull request (development happens on main).
 # Jobs: lockfile sync → static checks → production builds → API tests on real PostgreSQL 18 / Redis / Garage
 #       → web tests → end-to-end (Playwright: real browser, production build, real API) → Docker images + compose
 #       validation → dependency audit.
 # Actions are pinned to commit SHAs (comments keep the version visible; Dependabot proposes updates).
-# Actions are pinned to commit SHAs (comments keep the version visible; Dependabot proposes updates).
+# Branch protection must require these jobs to pass before a merge to main (docs/monitoring.md §CI).
 name: CI
 
 on:
@@ -28,12 +28,13 @@ env:
   TZ: "UTC"
 
 # The lockfile is regenerated on GitHub when workspace manifests change (the GitHub connector used for
-# pushes cannot transfer large files). Restricted to pushes by the repository owner on work/** branches;
-# it can only ever commit package-lock.json. Every other job checks out its result.
+# pushes cannot transfer large files). Restricted to pushes by the repository owner on any branch (the
+# former work/** branches no longer exist on the remote); it can only ever commit package-lock.json.
+# Every other job checks out its result.
 jobs:
   lockfile:
     name: Lockfile sync
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/work/') && github.actor == github.repository_owner
+    if: github.event_name == 'push' && github.actor == github.repository_owner
     permissions:
       contents: write
     outputs:
@@ -332,6 +333,37 @@ jobs:
           set -eu
           out=$(docker run --rm raderah-api:ci node -e 'console.log(process.getuid())') && [ "$out" = "1000" ]
           docker run --rm -e NODE_ENV=production -e DATABASE_URL=mysql://x raderah-api:ci 2>&1 | grep -q "refused to start"
+          # the same validation, as deploy.sh pre-flights it inside the built image (without booting):
+          # a bad variable must fail the deploy before the running stack is touched
+          docker run --rm -e NODE_ENV=production -e DATABASE_URL=mysql://x raderah-api:ci node dist/src/scripts/check-config.js 2>&1 | grep -q "refused to start"
+      # Image vulnerability scanning (Trivy): the full HIGH+ report is uploaded as an artifact;
+      # CRITICAL findings in the shipped images fail the job. Base-image bumps arrive via Dependabot
+      # (`docker` ecosystem, added to .github/dependabot.yml).
+      - name: Scan the built images for vulnerabilities (Trivy)
+        run: |
+          set -eu
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b "$HOME/.local/bin" v0.58.0
+          export PATH="$HOME/.local/bin:$PATH"
+          trivy --version
+          failed=0
+          for img in raderah-api:ci raderah-api-tools:ci raderah-web:ci; do
+            echo "scanning $img (HIGH+ report, gate on CRITICAL)"
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --format table --output "trivy-${img//[:\/]/_}.txt" "$img" || true
+            if trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 --quiet "$img"; then
+              echo "no CRITICAL findings in $img"
+            else
+              echo "::error::$img has CRITICAL vulnerabilities (see the trivy artifacts)"
+              failed=1
+            fi
+          done
+          [ "$failed" = 0 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: trivy-reports
+          path: trivy-*.txt
+          retention-days: 14
+          if-no-files-found: ignore
       # Real nginx inside the image, both server-block templates. The checks publish on fresh free loopback ports:
       # the first version used fixed ports and curl on 127.0.0.1:8443 was answered by a foreign listener of the
       # shared runner image ("SSL_ERROR_SYSCALL") — see scripts/ci/web-image-checks.sh. On failure the script
@@ -354,7 +386,6 @@ jobs:
     needs: lockfile
     if: always() && needs.lockfile.result != 'failure'
     runs-on: ubuntu-24.04
-    continue-on-error: true # upstream advisories are reported as an artifact + summary, never hidden
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -362,7 +393,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: npm audit (all installed dependencies)
+      # the full report (dev + production tree) is always generated and uploaded as an artifact:
+      # upstream advisories stay visible, never hidden — but they do not gate this job
+      - name: npm audit (all installed dependencies → artifact)
         run: npm audit --json > audit.json || true
       - name: Summary
         run: node scripts/audit-summary.mjs audit.json
@@ -371,3 +404,8 @@ jobs:
           name: npm-audit
           path: audit.json
           retention-days: 14
+      # the gate: critical/high advisories in the PRODUCTION dependency tree fail the build.
+      # This is exactly what ships in the runtime image (`npm ci --omit=dev`); dev-only tooling
+      # advisories (e.g. via the Prisma CLI) stay report-only until they reach the runtime image.
+      - name: Production dependencies must have no critical/high advisories
+        run: npm audit --omit=dev --audit-level=high

@@ -88,12 +88,26 @@ export class LicencesService {
     });
     if (!row) throw new Error("licence row disappeared");
     if (row.status === "ACTIVE" || row.status === "REVOKED") return row;
+    // exactly one issuer per row: the optimistic claim (attempts as a version counter) makes a
+    // concurrent second call — the learner's page and an admin retry at the same time — back off.
+    // Without it the slower caller re-issued a SECOND vendor licence that stayed active forever.
+    const claimed = await this.prisma.spotLicence.updateMany({
+      where: { id, status: { in: ["PENDING", "FAILED"] }, attempts: row.attempts },
+      data: { attempts: row.attempts + 1 },
+    });
+    if (!claimed.count) {
+      this.logger.warn(`licence ${id}: issuance already claimed by another caller — standing back`);
+      return this.prisma.spotLicence.findUniqueOrThrow({ where: { id } });
+    }
     const phone = this.phoneOf(row.user);
+    const email = this.emailOf(row.user);
     const result = await this.spot.createLicence({
       courseIds: row.course.spotCourseIds,
       name: row.user.fullName,
-      // SpotPlayer requires a watermark; the learner's phone (or e-mail for staff) identifies the copy
-      watermark: phone ?? row.user.email ?? "raderah",
+      // SpotPlayer requires a watermark; the learner's phone (or e-mail for staff) identifies the
+      // copy — the sealed e-mail column must be decrypted first: the ciphertext is neither a
+      // readable watermark nor something to hand a third party
+      watermark: phone ?? email ?? "raderah",
       payload: row.payload,
     });
     const attempts = { attempts: row.attempts + 1 };
@@ -194,6 +208,26 @@ export class LicencesService {
       if (saved?.status === "REVOKED") revoked += 1;
     }
     return revoked;
+  }
+
+  /**
+   * Restores exactly the licences a suspension revoked (revokeReason "suspension") — what the
+   * un-suspension gives back. Staff-revoked licences ("staff") are a decision and stay revoked.
+   */
+  async restoreAllForUser(userId: string, actor: PrincipalUser, req: RequestInfo): Promise<number> {
+    const rows = await this.prisma.spotLicence.findMany({
+      where: { userId, status: "REVOKED", revokeReason: "suspension" },
+      select: { id: true },
+    });
+    let restored = 0;
+    for (const row of rows) {
+      const saved = await this.restore(row.id, actor, req).catch((e: unknown) => {
+        this.logger.error(`spotplayer licence restore failed for row ${row.id}: ${(e as Error).message}`);
+        return null;
+      });
+      if (saved?.status === "ACTIVE") restored += 1;
+    }
+    return restored;
   }
 
   /** Restores a revoked licence (web-player devices allowed again) and marks it ACTIVE. */
@@ -319,6 +353,16 @@ export class LicencesService {
     if (!user.phone) return null;
     try {
       return this.cipher.decrypt(user.phone);
+    } catch {
+      return null;
+    }
+  }
+
+  /** the sealed e-mail column, decrypted for the licence watermark (B10) */
+  private emailOf(user: { email: string | null }): string | null {
+    if (!user.email) return null;
+    try {
+      return this.cipher.decrypt(user.email);
     } catch {
       return null;
     }

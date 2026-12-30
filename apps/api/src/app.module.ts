@@ -21,6 +21,7 @@ import { StorageModule } from "./storage/index.js";
 import { LibraryModule } from "./library/index.js";
 import { BillingModule } from "./billing/index.js";
 import { NotificationsModule } from "./notifications/index.js";
+import { MaintenanceModule } from "./maintenance/index.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
@@ -50,6 +51,7 @@ import { NotificationsModule } from "./notifications/index.js";
     BillingModule,
     NotificationsModule,
     HealthModule,
+    MaintenanceModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

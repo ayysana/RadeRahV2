@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { toFaDigits, type OtpRequestResultDto } from "@raderah/shared";
+import { fa } from "../lib/data";
 import { ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useStore } from "../lib/store";
@@ -241,10 +242,16 @@ export function Signup() {
     finally { setBusy(false); }
   };
 
+  const { paymentConfig } = useStore();
+  const bonus = paymentConfig?.welcomeBonusToman ?? 0;
   return (
     <AuthShell
       title="ساخت حساب رایگان"
-      sub={<>همین حالا شروع کن و <span className="font-bold text-saff">۵۰ هزار تومان هدیهٔ خوش‌آمدگویی</span> بگیر.</>}
+      sub={
+        bonus > 0
+          ? <>همین حالا شروع کن و <span className="font-bold text-saff">{fa(bonus)} تومان هدیهٔ خوش‌آمدگویی</span> بگیر.</>
+          : <>همین حالا شروع کن و به دوره‌ها و منابع آموزشی دسترسی بگیر.</>
+      }
     >
       {step === "phone" && (
         <form onSubmit={sendCode} className="mt-6 space-y-4">
@@ -298,7 +305,9 @@ export function Signup() {
       )}
       <ul className="mt-5 space-y-1.5 border-t border-slate-800 pt-4 text-xs text-slate-400">
         <li className="flex items-center gap-2"><IcCheck className="h-3.5 w-3.5 text-turq" /> دسترسی به دوره‌های تخصصی و منابع آموزشی</li>
-        <li className="flex items-center gap-2"><IcCheck className="h-3.5 w-3.5 text-turq" /> ۵۰ هزار تومان اعتبار هدیه در کیف پول</li>
+        {bonus > 0 && (
+          <li className="flex items-center gap-2"><IcCheck className="h-3.5 w-3.5 text-turq" /> {fa(bonus)} تومان اعتبار هدیه در کیف پول</li>
+        )}
         <li className="flex items-center gap-2"><IcShield className="h-3.5 w-3.5 text-turq" /> شماره‌ات نزد ما محفوظ می‌ماند</li>
       </ul>
       <p className="mt-5 text-center text-sm text-slate-500">

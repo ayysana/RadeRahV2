@@ -104,13 +104,22 @@ export class LearningService {
 
   /**
    * Delivery of a paid order (Phase 5): called only after the payment was verified. Idempotent —
-   * an active enrolment is left as it is, a cancelled one is re-activated with source PAYMENT.
-   * A course unpublished after the sale is still delivered: it was paid for.
+   * an active enrolment is left as it is. A CANCELLED enrolment is only re-activated when no
+   * deliberate cancellation is recorded — or when the order being delivered was PAID AFTER that
+   * cancellation (a genuine re-purchase: new money, new access). An order older than the
+   * cancellation must never re-open what staff or a refund closed — including through the
+   * silent repair path that runs on every order read. A course unpublished after the sale is
+   * still delivered: it was paid for.
    */
-  async enrollFromOrder(userId: string, courseId: string, req: RequestInfo): Promise<EnrollmentDto> {
+  async enrollFromOrder(
+    userId: string,
+    courseId: string,
+    req: RequestInfo,
+    paidAt?: Date | null,
+  ): Promise<EnrollmentDto> {
     const course = await this.prisma.course.findUnique({ where: { id: courseId } });
     if (!course) throw notFound("دوره");
-    return this.activateEnrollment(userId, course, "PAYMENT", req);
+    return this.activateEnrollment(userId, course, "PAYMENT", req, undefined, paidAt ?? null);
   }
 
   private async activateEnrollment(
@@ -119,24 +128,55 @@ export class LearningService {
     source: EnrollmentSource,
     req: RequestInfo,
     by?: PrincipalUser,
+    paidAt?: Date | null,
   ): Promise<EnrollmentDto> {
     const courseId = course.id;
     const existing = await this.prisma.enrollment.findUnique({
       where: { userId_courseId: { userId, courseId } },
     });
-    if (existing?.status === "ACTIVE") return this.toEnrollmentDto(existing);
+    if (existing && (existing.status === "ACTIVE" || existing.status === "COMPLETED")) {
+      // completed stays completed (progress is kept), active stays active: idempotent
+      return this.toEnrollmentDto(existing);
+    }
+    // a deliberate cancellation (staff / refund) is a decision — unless the order being delivered
+    // was paid AFTER it (a re-purchase: new money re-opens access, audited below). Learner
+    // self-cancellation of a free course is also re-vertible through `enroll` by the learner.
+    if (
+      existing?.status === "CANCELLED" &&
+      existing.cancelledBy &&
+      source === "PAYMENT" &&
+      !(paidAt && existing.cancelledAt && paidAt > existing.cancelledAt)
+    ) {
+      // not audited per attempt: the cancellation itself is the audited decision (row + audit log);
+      // re-attempted delivery just leaves it as it is
+      this.logger.warn(
+        `enrollment ${existing.id} stays CANCELLED (cancelledBy=${existing.cancelledBy}): paid-order delivery refused to re-activate it`,
+      );
+      return this.toEnrollmentDto(existing);
+    }
     const data = {
       status: "ACTIVE" as const,
       source,
       progressPct: existing?.status === "COMPLETED" ? existing.progressPct : 0,
       cancelledAt: null,
+      cancelledBy: null,
     };
     const enrollment = existing
       ? await this.prisma.enrollment.update({ where: { id: existing.id }, data })
       : await this.prisma.enrollment
           .create({ data: { userId, courseId, ...data } })
           .catch((e: unknown) => this.rethrowUniqueAsEnrolled(e, userId, courseId));
-    if (!existing) {
+    if (existing) {
+      // re-activating a cancelled enrolment is a visible decision, not a silent side effect
+      this.log(
+        AuditAction.ENROLLMENT_REACTIVATED,
+        by ?? { userId, fullName: "" },
+        "enrollment",
+        enrollment.id,
+        { userId, courseId, source, previously: existing.status, cancelledBy: existing.cancelledBy },
+        req,
+      );
+    } else {
       this.log(
         AuditAction.ENROLLMENT_CREATED,
         by ?? { userId, fullName: "" },
@@ -179,7 +219,7 @@ export class LearningService {
       throw conflict("ثبت‌نام خریداری‌شده از اینجا لغو نمی‌شود؛ با پشتیبانی تماس بگیر.");
     await this.prisma.enrollment.update({
       where: { id: enrollment.id },
-      data: { status: "CANCELLED", cancelledAt: new Date() },
+      data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: "LEARNER" },
     });
     this.log(AuditAction.ENROLLMENT_CANCELLED, actor, "enrollment", enrollment.id, { courseId }, req);
     await this.licenceStep("revoke", enrollment.id, () =>
@@ -193,9 +233,51 @@ export class LearningService {
       where: { userId },
       orderBy: [{ lastActivityAt: { sort: "desc", nulls: "last" } }, { enrolledAt: "desc" }],
     });
-    const out: EnrollmentDto[] = [];
-    for (const e of rows) out.push(await this.toEnrollmentDto(e));
-    return out;
+    if (!rows.length) return [];
+    // one batched query per table (4N+1 before: per enrolment, four queries), then assemble in memory
+    const courseIds = [...new Set(rows.map((e) => e.courseId))];
+    const [courses, items, progress, ratings] = await Promise.all([
+      this.prisma.course.findMany({ where: { id: { in: courseIds } } }),
+      this.prisma.courseItem.findMany({ where: { courseId: { in: courseIds } }, orderBy: { sortOrder: "asc" } }),
+      this.prisma.courseItemProgress.findMany({ where: { enrollmentId: { in: rows.map((e) => e.id) } } }),
+      this.prisma.review.groupBy({
+        by: ["courseId"],
+        where: { courseId: { in: courseIds }, status: "APPROVED" },
+        _avg: { rating: true },
+        _count: { _all: true },
+      }),
+    ]);
+    const courseById = new Map<string, (typeof courses)[number]>();
+    for (const c of courses) courseById.set(c.id, c);
+    const itemsByCourse = new Map<string, (typeof items)[number][]>();
+    for (const i of items) itemsByCourse.set(i.courseId, [...(itemsByCourse.get(i.courseId) ?? []), i]);
+    const progressByEnrollment = new Map<string, (typeof progress)[number]>();
+    for (const p of progress) progressByEnrollment.set(`${p.enrollmentId}:${p.itemId}`, p);
+    const ratingByCourse = new Map<string, { ratingAvg: number; ratingCount: number }>();
+    for (const r of ratings)
+      ratingByCourse.set(r.courseId, {
+        ratingAvg: Math.round((r._avg.rating ?? 0) * 10) / 10,
+        ratingCount: r._count._all,
+      });
+    return rows.map((e) => {
+      const course = courseById.get(e.courseId)!;
+      const courseItems = itemsByCourse.get(e.courseId) ?? [];
+      const ratingAgg = ratingByCourse.get(e.courseId) ?? { ratingAvg: 0, ratingCount: 0 };
+      const byItem = new Map<string, (typeof progress)[number] | undefined>();
+      for (const i of courseItems) byItem.set(i.id, progressByEnrollment.get(`${e.id}:${i.id}`));
+      return {
+        id: e.id,
+        courseId: e.courseId,
+        course: toCourseDto(course, ratingAgg, 0),
+        status: e.status,
+        source: e.source,
+        progressPct: e.progressPct,
+        enrolledAt: e.enrolledAt.toISOString(),
+        completedAt: e.completedAt?.toISOString() ?? null,
+        lastActivityAt: e.lastActivityAt?.toISOString() ?? null,
+        items: courseItems.filter((i) => i.isPublished).map((i) => toItemDto(i, byItem.get(i.id))),
+      };
+    });
   }
 
   async toEnrollmentDto(e: Enrollment): Promise<EnrollmentDto> {
@@ -293,7 +375,8 @@ export class LearningService {
       // A timed item (video) can only be as far as the time the learner was actually present: the
       // gap since the previous report, capped at PROGRESS_MAX_GAP_SEC (+ a one-off grace). No player
       // reports watch time to us, so this heartbeat clock is the only credible one, and a long pause
-      // earns nothing. Items without a duration (file/quiz/external session) are "done" once opened.
+      // earns nothing. Items without a duration (file/quiz/external session) are "done" once
+      // opened — except VIDEO items, where a 0 duration is an unset default, not a completion rule.
       const now = Date.now();
       const gap = prev?.lastReportAt
         ? Math.min(Math.max(0, Math.floor((now - prev.lastReportAt.getTime()) / 1000)), PROGRESS_MAX_GAP_SEC)
@@ -302,7 +385,12 @@ export class LearningService {
       const elapsed = accumulatedSec + PROGRESS_CLOCK_GRACE_SEC;
       const position = item.durationSec > 0 ? Math.min(bounded, Math.max(elapsed, prev?.maxPositionSec ?? 0)) : bounded;
       const itemCompleted =
-        credible && (item.durationSec > 0 ? position >= Math.ceil(item.durationSec * COMPLETION_RATIO) : true);
+        credible &&
+        (item.durationSec > 0
+          ? position >= Math.ceil(item.durationSec * COMPLETION_RATIO)
+          : // items without a duration are "done once opened" — EXCEPT videos, where duration 0 is
+            // a misconfiguration (the default), not a statement that watching 0 s completes it
+            item.kind !== "VIDEO");
       // furthest point reached never goes back; completion is permanent
       const completedAt = prev?.completedAt ?? (itemCompleted ? new Date() : null);
       await tx.courseItemProgress.upsert({
@@ -610,6 +698,7 @@ export class LearningService {
     input: EnrollmentStatusInput,
     actor: PrincipalUser,
     req: RequestInfo,
+    cancelledBy: "STAFF" | "REFUND" = "STAFF",
   ): Promise<{ id: string; status: string }> {
     const enrollment = await this.prisma.enrollment.findUnique({ where: { id } });
     if (!enrollment) throw notFound("ثبت‌نام");
@@ -619,6 +708,8 @@ export class LearningService {
       data: {
         status,
         cancelledAt: status === "CANCELLED" ? new Date() : null,
+        // who cancelled: a paid-order delivery never re-activates a row cancelled on purpose
+        cancelledBy: status === "CANCELLED" ? cancelledBy : null,
         completedAt:
           status === "COMPLETED"
             ? (enrollment.completedAt ?? new Date())
@@ -632,7 +723,7 @@ export class LearningService {
       actor,
       "enrollment",
       id,
-      { courseId: enrollment.courseId, status, userId: enrollment.userId },
+      { courseId: enrollment.courseId, status, userId: enrollment.userId, cancelledBy: status === "CANCELLED" ? cancelledBy : null },
       req,
     );
     const ref = { userId: enrollment.userId, courseId: enrollment.courseId, id: enrollment.id };

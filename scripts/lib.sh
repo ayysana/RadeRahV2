@@ -21,7 +21,10 @@ compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
 # Reads an env file the way docker compose does (`--env-file`): KEY=value lines, comments, inline
 # comments after unquoted values, matching quotes stripped. Values are NEVER evaluated: no variable
 # expansion, no command substitution (a `$` outside single quotes is refused with a hint), so a
-# secret can never become shell code. Keys are exported for the rest of the script and for compose.
+# secret can never become shell code. Keys are exported for the rest of the script and for compose —
+# except keys that would override the script's own runtime environment (PATH etc.).
+ENV_DENYLIST="PATH HOME SHELL PWD OLDPWD USER LOGNAME GROUPS HOSTNAME TERM MAIL SHLVL IFS PS1 SUDO_USER SUDO_UID SUDO_GID BASH BASHOPTS BASH_ENV ENV LANG LC_ALL LC_CTYPE TMPDIR"
+
 load_env_file() {
   local f="$1"
   [ -f "$f" ] || die "environment file not found: $f"
@@ -59,7 +62,13 @@ load_env_file() {
       value="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]:-}"
     fi
     [[ "${rest:-}" =~ ^[[:space:]]*(#.*)?$ ]] || die "$f:$n: $key: unexpected text after the value: $rest"
-    export "$key=$value"
+    # a stray PATH=/HOME= in the env file must never replace the running script's environment
+    case " $ENV_DENYLIST " in
+      *" $key "*)
+        warn "$f:$n: ignoring $key (reserved by the operating scripts)"
+        ;;
+      *) export "$key=$value" ;;
+    esac
   done < "$f"
   set +a
 }
@@ -91,7 +100,7 @@ wait_http() { # url expected_code attempts delay
 }
 
 tag_rollback_images() {
-  for svc in api web; do
+  for svc in api web migrate; do
     local current
     current=$(docker images -q "raderah-${svc}" 2>/dev/null | head -n1 || true)
     if [ -n "${current:-}" ]; then
@@ -99,4 +108,37 @@ tag_rollback_images() {
       log "saved current ${svc} image (${current:0:12}) as raderah-${svc}:rollback"
     fi
   done
+}
+
+# Fails (or warns with `warn_only=1`) when the filesystem holding `path` has less than
+# `min_mb` megabytes free: backups + build cache + images grow, and a full disk turns
+# every failure into data loss (a half-written dump, a broken build).
+check_disk_free() { # path min_mb [warn_only=0]
+  local path="$1" min_mb="$2" warn_only="${3:-0}"
+  local avail_kb
+  avail_kb=$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}')
+  [ -n "$avail_kb" ] || { warn "check_disk_free: cannot stat $path"; return 0; }
+  local avail_mb=$((avail_kb / 1024))
+  if [ "$avail_mb" -lt "$min_mb" ]; then
+    local msg="only ${avail_mb} MB free on the filesystem of ${path} (need ${min_mb} MB): prune backups / docker images / build cache"
+    if [ "$warn_only" = "1" ]; then warn "$msg"; else die "$msg"; fi
+  fi
+  log "disk check: ${avail_mb} MB free on ${path} (≥ ${min_mb} MB)"
+}
+
+# Dead-man's-switch ping (Healthchecks.io-style): every cron job pings HEALTHCHECK_PING_URL on
+# success and <url>/fail on failure, so a job that stops running entirely raises an alert by
+# silence. Never fatal on its own — an unreachable monitor must not fail the operation itself.
+healthcheck_ping() { # ok|fail  [context]
+  local state="$1" context="${2:-}"
+  local url="${HEALTHCHECK_PING_URL:-}"
+  [ -n "$url" ] || return 0
+  local target="$url"
+  [ "$state" = "ok" ] || target="${url%/}/fail"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sS --max-time 10 -o /dev/null "$target" 2>/dev/null || warn "healthcheck ping failed: $url"
+  else
+    warn "curl not found: cannot ping $url"
+  fi
+  [ -z "$context" ] || log "dead-man's switch notified ($state) — $context"
 }

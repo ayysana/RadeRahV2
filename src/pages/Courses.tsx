@@ -329,7 +329,9 @@ export function CoursePage() {
   const onRegister = async () => {
     if (!user) { toast("برای ثبت‌نام اول وارد حساب شو.", "info"); nav("/login"); return; }
     if (enrolled) {
-      if (c.link) window.open(c.link, "_blank", "noopener");
+      // the course link is stored server-side and validated http(s); safeUrl is the browser-side gate
+      const link = safeUrl(c.link);
+      if (link) window.open(link, "_blank", "noopener");
       return;
     }
     if (c.price > 0) { nav(`/checkout?course=${encodeURIComponent(c.id)}`); return; } // پرداخت (فاز ۵)
@@ -342,7 +344,8 @@ export function CoursePage() {
         ? "ثبت‌نامت انجام شد! صفحهٔ کلاس در رومیت باز شد. 🎓"
         : "ثبت‌نامت ثبت شد و دوره به «دوره‌های من» اضافه شد. 🎓",
     );
-    if (c.link) window.open(c.link, "_blank", "noopener");
+    const link = safeUrl(c.link);
+    if (link) window.open(link, "_blank", "noopener");
   };
 
   const onCancel = async () => {
