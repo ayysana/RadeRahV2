@@ -118,6 +118,11 @@ export async function envelope<T>(path: string, options: RequestOptions = {}): P
 
   const err = (payload as ApiErrorBody | null)?.error;
   const status = res.status;
+  // session expired server-side (idle timeout, revoke, suspension): tell the auth layer once, so
+  // the UI drops the stale user instead of showing a logged-in shell over a dead session
+  if (status === 401) {
+    window.dispatchEvent(new CustomEvent("raderah:unauthorized", { detail: { path } }));
+  }
   const message =
     err?.message ??
     (status === 404 ? "مورد درخواستی پیدا نشد." : status >= 500 ? "یک مشکل داخلی پیش آمد؛ کمی بعد دوباره تلاش کن." : "درخواست انجام نشد.");

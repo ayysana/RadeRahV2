@@ -26,6 +26,21 @@ export const SETTING_DEFS = {
     isPublic: true,
     defaultValue: "رَدِ راه",
   },
+  /** The eNAMAD (اینماد) trust seal is required by the payment gateways before online payments
+   *  are switched on; empty until the shop registration is approved — an unconfigured seal is
+   *  never rendered (a fake seal would be worse than none). */
+  SITE_ENAMAD_URL: {
+    key: "site.enamadUrl",
+    group: "site",
+    label: "پیوند نشان اینماد (خالی = بدون نشان)",
+    schema: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((v) => !v || /^https:\/\/\S+$/i.test(v), "پیوند باید https باشد یا خالی"),
+    isPublic: true,
+    defaultValue: "",
+  },
   SITE_TAGLINE: {
     key: "site.tagline",
     group: "site",

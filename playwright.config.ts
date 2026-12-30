@@ -30,8 +30,11 @@ export default defineConfig({
   globalSetup: "./e2e/global-setup.ts",
   globalTeardown: "./e2e/global-teardown.ts",
   webServer: {
-    // the production bundle served by Vite's preview server (proxies /api → :4000 like nginx does)
-    command: "npm run build --silent && npx vite preview --host 127.0.0.1 --port 3000 --strictPort",
+    // the bundle served by Vite's preview server (proxies /api → :4000 like nginx does). Built
+    // in the dedicated "e2e" mode: exactly the production pipeline, plus the fake-gateway page
+    // the journeys need (PAYMENT_PROVIDER=fake) — a real production build never carries it.
+    command:
+      "npx vite build --mode e2e --logLevel silent && npx vite preview --host 127.0.0.1 --port 3000 --strictPort",
     url: WEB,
     reuseExistingServer: false,
     stdout: "ignore",

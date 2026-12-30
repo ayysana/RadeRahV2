@@ -130,6 +130,10 @@ export class StaffInvitationService {
   async revoke(id: string, actor: PrincipalUser, req: RequestInfo): Promise<{ revoked: boolean }> {
     const invitation = await this.prisma.staffInvitation.findUnique({ where: { id } });
     if (!invitation || invitation.usedAt) return { revoked: false };
+    // same authority as creating that invitation: an ADMIN with staff.manage may revoke EDITOR
+    // invitations, but never a pending SUPER_ADMIN (or ADMIN) invitation
+    if (!canAssignRole(actor.role, invitation.role as Role))
+      throw forbidden("لغو دعوت با این نقش خارج از اختیارات تو است.");
     const r = await this.prisma.staffInvitation.deleteMany({ where: { id, usedAt: null } });
     this.audit.log({
       action: AuditAction.STAFF_INVITATION_REVOKED,
@@ -170,14 +174,26 @@ export class StaffInvitationService {
         data: { usedAt: new Date() },
       });
       if (consumed.count !== 1) throw new ApiError(ApiErrorCode.GONE, GONE_MESSAGE);
-      const created = await tx.user.create({
-        data: {
-          email: invitation.email,
-          fullName: fullName ?? invitation.fullName ?? email.split("@")[0],
-          role: invitation.role,
-          passwordHash,
-        },
-      });
+      const created = await tx.user
+        .create({
+          data: {
+            email: invitation.email,
+            fullName: fullName ?? invitation.fullName ?? email.split("@")[0],
+            role: invitation.role,
+            passwordHash,
+          },
+        })
+        .catch((e: unknown) => {
+          // a student claimed this e-mail in their profile AFTER the invitation was sent
+          // (profile e-mail is unverified): fail with the reason instead of a raw P2002/500
+          if (typeof e === "object" && e && "code" in e && (e as { code?: string }).code === "P2002") {
+            throw new ApiError(
+              ApiErrorCode.CONFLICT,
+              "این ایمیل به حساب دیگری تعلق دارد؛ با پشتیبانی تماس بگیر تا دعوت به نشانی دیگری ارسال شود.",
+            );
+          }
+          throw e;
+        });
       await tx.mfaChallenge.create({
         data: {
           userId: created.id,

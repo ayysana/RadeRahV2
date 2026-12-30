@@ -9,6 +9,8 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createTestApp, resetDb } from "../../test/app.helper.js";
 import { anonymous, cookieHeader, createStaff, expectStatus, signInStudent, withSession, type Jar } from "../../test/http.helpers.js";
 import { seedReferenceContent } from "../../prisma/seed/content.js";
+import { OrdersService } from "../billing/index.js";
+import { AuditService } from "../audit/index.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
 import { NotificationsService } from "../notifications/index.js";
@@ -431,6 +433,61 @@ describe("staff content management", () => {
     expect(setStatus.body.data.status).toBe("COMPLETED");
     expect((await api.get(`/api/v1/admin/enrollments?userId=${userId}`).set("Cookie", cookieHeader(admin))).body.data[0]).toMatchObject({ courseId: COURSE_B, status: "COMPLETED" });
     expect((await withSession(api.post("/api/v1/admin/enrollments"), admin).send({ userId: "missing", courseId: COURSE_B })).status).toBe(404);
+  });
+
+  it("a staff cancellation survives every automatic delivery path — only a NEW payment re-opens access", async () => {
+    const student = await signInStudent(app, api, "09120000004");
+    const userId = (await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(student))).body.data.user.id as string;
+    const admin = await createStaff(app, api, "staff-cancel@example.com", "ADMIN");
+
+    // a paid order (PAID, paid a minute ago) whose enrolment a staff member cancelled on purpose
+    const order = await prisma.order.create({
+      data: {
+        userId,
+        totalToman: 100_000,
+        items: [{ courseId: COURSE_B, title: "دورهٔ آزمایشی", priceToman: 100_000 }],
+        status: "PAID",
+        paidWith: "WALLET",
+        paidAt: new Date(Date.now() - 60_000),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const enrollment = await prisma.enrollment.create({
+      data: { userId, courseId: COURSE_B, source: "PAYMENT", status: "ACTIVE" },
+    });
+    expectStatus(await withSession(api.patch(`/api/v1/admin/enrollments/${enrollment.id}`), admin).send({ status: "CANCELLED" }), 200);
+    expect((await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).cancelledBy).toBe("STAFF");
+
+    // (1) the read-repair path: the learner opens the paid order — the enrolment stays cancelled
+    expectStatus(await withSession(api.get(`/api/v1/me/orders/${order.id}`), student), 200);
+    expect((await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).status).toBe("CANCELLED");
+
+    // (2) the reconciliation path (deliverPending walks every recent PAID order) — still cancelled
+    await app.get(OrdersService).deliverPending();
+    expect((await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).status).toBe("CANCELLED");
+
+    // (3) a re-purchase paid AFTER the cancellation re-opens access (new money, audited)
+    const repurchase = await prisma.order.create({
+      data: {
+        userId,
+        totalToman: 100_000,
+        items: [{ courseId: COURSE_B, title: "دورهٔ آزمایشی", priceToman: 100_000 }],
+        status: "PAID",
+        paidWith: "WALLET",
+        paidAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    expectStatus(await withSession(api.get(`/api/v1/me/orders/${repurchase.id}`), student), 200);
+    expect((await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).status).toBe("ACTIVE");
+    expect((await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).cancelledBy).toBeNull();
+    // the deliberate re-activation is audited (the silent undo of a cancellation never was)
+    await app.get(AuditService).flush();
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "learning.enrollment_reactivated", entityId: enrollment.id },
+      }),
+    ).toBeGreaterThanOrEqual(1);
   });
 });
 

@@ -23,7 +23,9 @@ describe("health & readiness (integration, real PostgreSQL)", () => {
     app = await createTestApp();
     const res = await request(app.getHttpServer()).get("/api/v1/health").expect(200);
     expect(res.body.data.status).toBe("ok");
-    expect(res.body.data.environment).toBe("test");
+    // the deployed revision and environment are deliberately NOT disclosed publicly (B18)
+    expect(res.body.data.version).toBeUndefined();
+    expect(res.body.data.environment).toBeUndefined();
     expect(res.headers["x-request-id"]).toBeTruthy();
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });

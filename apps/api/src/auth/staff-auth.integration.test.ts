@@ -512,6 +512,41 @@ describe("roles, permissions and administration", () => {
     ).toBe(2);
   });
 
+  it("admin↔admin role changes are SUPER_ADMIN-only; demoting to STUDENT needs a phone; anonymize erases PII for good", async () => {
+    const { jar: superJar } = await acceptAndEnroll("super3@example.com", "SUPER_ADMIN");
+    const { jar: admin } = await acceptAndEnroll("adm3@example.com", "ADMIN");
+    const { userId: peerId } = await acceptAndEnroll("peer2@example.com", "ADMIN");
+
+    // an ADMIN must not demote (or otherwise change) a peer ADMIN — only a SUPER_ADMIN may
+    expect(
+      (await withSession(api.patch(`/api/v1/users/${peerId}`), admin).send({ role: "EDITOR" })).status,
+    ).toBe(403);
+    expect(
+      (await withSession(api.patch(`/api/v1/users/${peerId}`), superJar).send({ role: "EDITOR" })).status,
+    ).toBe(200);
+
+    // demoting staff to STUDENT without a phone would brick the account (no OTP, no staff login)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: peerId } })).role).toBe("EDITOR");
+    expect(
+      (await withSession(api.patch(`/api/v1/users/${peerId}`), superJar).send({ role: "STUDENT" })).status,
+    ).toBe(400);
+
+    // the data-removal path: anonymization erases the personal data in place and ends access
+    await signInStudent("09120000005");
+    const studentId = (await prisma.user.findFirstOrThrow({ where: { role: "STUDENT" } })).id;
+    expect((await withSession(api.post(`/api/v1/users/${studentId}/anonymize`), admin).send()).status).toBe(200);
+    const erased = await prisma.user.findUniqueOrThrow({ where: { id: studentId } });
+    expect(erased.phone).toBeNull();
+    expect(erased.email).toBeNull();
+    expect(erased.fullName).toContain("کاربر حذف‌شده");
+    expect(erased.passwordHash).toBeNull();
+    expect(await prisma.session.count({ where: { userId: studentId, revokedAt: null } })).toBe(0);
+    await flushAudit();
+    expect(await prisma.auditLog.count({ where: { action: "user.anonymized", entityId: studentId } })).toBe(1);
+    // financial rows stay (append-only anyway): the audit trail and any wallet history survive as history
+    expect((await withSession(api.post(`/api/v1/users/${studentId}/anonymize`), admin).send()).status).toBe(200); // idempotent
+  });
+
   it("MFA reset: clears TOTP + codes, revokes staff sessions, keeps at least one SUPER_ADMIN", async () => {
     const { jar: a, userId: aId } = await acceptAndEnroll("sa1@example.com", "SUPER_ADMIN");
     const { jar: b, userId: bId } = await acceptAndEnroll("sa2@example.com", "SUPER_ADMIN");

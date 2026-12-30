@@ -51,7 +51,10 @@ const mailLogs = (userId: string) =>
   prisma.mailLog.findMany({ where: { userId }, orderBy: { createdAt: "asc" } });
 /** makes a mail log row eligible for the retry job (it only looks at rows older than 2 min) */
 const age = (id: string) =>
-  prisma.mailLog.update({ where: { id }, data: { updatedAt: new Date(Date.now() - 3 * 60_000) } });
+  prisma.mailLog.update({
+    where: { id },
+    data: { updatedAt: new Date(Date.now() - 3 * 60_000), claimedAt: null },
+  });
 
 /** opens and pays a gateway top-up through the fake gateway (callback → verify → settle) */
 async function paidTopup(jar: Jar, amountToman: number) {

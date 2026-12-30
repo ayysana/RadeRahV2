@@ -2,7 +2,7 @@
  * Authentication state backed by the real API (HttpOnly session cookie).
  * The principal is loaded once on boot from GET /auth/me and refreshed after every auth action.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { OtpRequestResultDto, PrincipalDto } from "@raderah/shared";
 import { ApiError, api } from "./api";
 
@@ -64,6 +64,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  // a 401 from any API call means the server session is gone (idle expiry, revoke, suspension).
+  // Re-check /auth/me once: when it also 401s, the stale user is dropped and the UI stops
+  // impersonating a session that no longer exists. (auth/me's own 401 is ignored to avoid loops.)
+  const refreshing = useRef(false);
+  useEffect(() => {
+    const onUnauthorized = (e: Event) => {
+      const path = (e as CustomEvent<{ path?: string }>).detail?.path ?? "";
+      if (path === "auth/me" || refreshing.current) return;
+      refreshing.current = true;
+      void refresh().finally(() => {
+        refreshing.current = false;
+      });
+    };
+    window.addEventListener("raderah:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("raderah:unauthorized", onUnauthorized);
+  }, [refresh]);
+
   const value = useMemo<AuthCtx>(
     () => ({
       user,
@@ -97,8 +114,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout: async () => {
         try {
           await api("auth/logout", { method: "POST", body: {} });
-        } catch {
-          /* the session may already be gone — the local state is cleared regardless */
+        } catch (e) {
+          const err = e as ApiError;
+          // 401/403 = the server session is already gone → safe to clear the local state.
+          // Anything else (offline, 5xx) REACHES the caller: on a shared device the server session
+          // would survive and a refresh logs the previous user straight back in — the UI must
+          // say "logout failed" instead of showing a success toast over a live session.
+          if (err.status !== 401 && err.status !== 403) throw e;
         }
         setUser(null);
         setNeedsProfile(false);

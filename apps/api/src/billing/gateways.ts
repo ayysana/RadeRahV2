@@ -169,11 +169,14 @@ export class ZarinpalProvider implements PaymentGatewayProvider {
   }
 
   async verify(input: GatewayVerifyInput): Promise<GatewayVerdict> {
-    // the amount is the one WE stored — never a value taken from the callback
+    // the amount is the one WE stored — never a value taken from the callback. `currency: IRT`
+    // repeats the unit the request was made in: when the request says toman, the verify amount
+    // must be read as toman too (the panel default otherwise interprets it as rial → every
+    // verification of a toman payment would mismatch by a factor of 10).
     const r = await postJson(
       this.fetchImpl,
       `${this.opts.baseUrl}/pg/v4/payment/verify.json`,
-      { merchant_id: this.opts.merchantId, authority: input.authority, amount: input.amountToman },
+      { merchant_id: this.opts.merchantId, authority: input.authority, amount: input.amountToman, currency: "IRT" },
       {},
       this.opts.timeoutMs,
     );

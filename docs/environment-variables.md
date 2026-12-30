@@ -64,7 +64,12 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | --- | --- | --- |
 | `RR_SERVER_NAME` | – | Exact public domain (nginx `server_name`, cookies). |
 | `RR_TLS_ENABLED` | – | Must be `true` in production (`false` only for private smoke tests with `ALLOW_INSECURE_TLS=1`). |
-| `CERTBOT_EMAIL` | – | Let's Encrypt account (only for the on-demand `certbot` service). |
+| `RR_BIND` | – | Interface the `web` service publishes 80/443 on (default `0.0.0.0`). While TLS is off, `deploy.sh` forces `127.0.0.1` so the plaintext smoke-test stack is private. |
+| `CERTBOT_EMAIL` | – | Let's Encrypt account (the on-demand `certbot` service; scheduled renewal runs through `scripts/renew-cert.sh` — see `docs/deployment.md`). |
+| `BACKUP_DIR` / `BACKUP_RETENTION_DAYS` / `BACKUP_MIN_FREE_MB` | – | Backup location, prune horizon (default 14 days) and the free-space warning threshold (`scripts/backup.sh`). |
+| `BACKUP_GPG_RECIPIENT` | – | gpg key id: every backup artifact is encrypted (and `restore.sh` decrypts). |
+| `BACKUP_OFFSITE_CMD` | – | Runs once per backup artifact with its file path in `$1` (e.g. an `rsync` one-liner) — the off-site copy. |
+| `HEALTHCHECK_PING_URL` | – | Dead-man's-switch URL pinged by `backup.sh` and `renew-cert.sh` (success / `<url>/fail`); a job that stops running alerts by its silence (see `docs/monitoring.md`). |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | ✔ / – | Database role and database (the app role, not superuser). |
 | `GARAGE_RPC_SECRET` | ✔ | `openssl rand -hex 32` — cluster RPC secret. |
 | `GARAGE_ADMIN_TOKEN` | ✔ | `openssl rand -base64 32` — Garage admin API/GUI token. |

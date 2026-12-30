@@ -53,6 +53,7 @@ CMD ["node", "dist/src/main.js"]
 
 # ---------- migration/ops image: full deps (prisma CLI, tsx for seeds, admin bootstrap) ----------
 FROM build AS tools
+RUN rm -rf /app/node_modules/esbuild /app/node_modules/@esbuild /app/node_modules/.bin/esbuild
 # S3 smoke test (put/get/signed link/delete/bucket check against the configured endpoint)
 COPY scripts/storage-smoke.mjs /app/scripts/storage-smoke.mjs
 WORKDIR /app/apps/api

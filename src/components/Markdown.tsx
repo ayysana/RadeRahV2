@@ -63,11 +63,16 @@ function CaptionLine({ segs }: { segs: CapSeg[] }) {
 /* ---------- شکل (تصویر + زیرنویس) ---------- */
 function Fig({ block }: { block: Extract<Block, { t: "fig" }> }) {
   const { img, caption } = block;
+  // markdown is stored text: the same http(s)/in-app-path gate as every other outbound URL —
+  // an image src from stored markdown is exactly as dangerous as an href
+  const src = safeUrl(img.src);
+  const srcset = img.srcset?.filter((s) => safeUrl(s.url)).map((s) => `${safeUrl(s.url)} ${s.w}`);
+  if (!src) return null; // an image with no acceptable source renders as nothing
   return (
     <figure>
       <img
-        src={img.src}
-        srcSet={img.srcset?.map((s) => `${s.url} ${s.w}`).join(", ")}
+        src={src}
+        srcSet={srcset?.join(", ")}
         sizes="(max-width: 820px) 92vw, 730px"
         width={img.width}
         height={img.height}

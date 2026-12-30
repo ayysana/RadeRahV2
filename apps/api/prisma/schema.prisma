@@ -352,6 +352,10 @@ model Enrollment {
   courseId       String           @db.VarChar(60)
   status         EnrollmentStatus @default(ACTIVE)
   source         EnrollmentSource @default(MANUAL)
+  /// WHO cancelled a CANCELLED row: "STAFF" (setEnrollmentStatus) / "REFUND" / "LEARNER".
+  /// Delivery of a PAID order never re-activates a row cancelled on purpose; NULL = cancelled
+  /// before this column existed (reason unknown → old repair behaviour applies).
+  cancelledBy    String?          @db.VarChar(40)
   /// ۰–۱۰۰؛ فقط سرور از روی پیشرفت آیتم‌ها می‌سازد
   progressPct    Int              @default(0)
   enrolledAt     DateTime         @default(now())
@@ -525,6 +529,9 @@ model Article {
   sortOrder    Int           @default(0)
   status       ContentStatus @default(DRAFT)
   viewCount    Int           @default(0)
+  /// computed at write time (readable from lists without loading the body — B17)
+  readingMinutes Int          @default(1)
+  wordCount      Int          @default(0)
   createdBy    String?       @db.VarChar(26)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @default(now()) @updatedAt
@@ -758,6 +765,9 @@ model MailLog {
   subject        String        @db.VarChar(200)
   status         MailStatus    @default(PENDING)
   attempts       Int           @default(0)
+  /// exactly-once sending (B2): set while one sender works on this row, NULL again once the
+  /// attempt finished; a stale claim older than 5 minutes may be taken back
+  claimedAt      DateTime?
   error          String?       @db.VarChar(200)
   sentAt         DateTime?
   createdAt      DateTime      @default(now())

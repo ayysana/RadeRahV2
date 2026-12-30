@@ -70,8 +70,13 @@ Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 
 Documentation: `docs/architecture.md`, `docs/database.md`, `docs/api.md`, `docs/security.md`,
-`docs/deployment.md`, `docs/backup-and-recovery.md`, `docs/environment-variables.md`, `docs/testing.md`,
-`docs/final-report.md`.
+`docs/deployment.md`, `docs/monitoring.md`, `docs/backup-and-recovery.md`, `docs/environment-variables.md`,
+`docs/testing.md`, `docs/final-report.md`.
+
+> Branch protection: the CI jobs above only *gate* merges if `main` requires them (Settings →
+> Branches → require the status checks). The audit job fails on critical/high advisories in the
+> production dependency tree; the docker job scans images with Trivy — protection is what makes
+> that a gate rather than a report.
 
 > Design rule: the public UI is the approved design (https://raderah-preview-3i30.zai-ai.site/). Changes to
 > `src/` are limited to wiring real APIs and functional states; visuals, palette, typography and layout stay.
