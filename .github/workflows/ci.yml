@@ -139,18 +139,6 @@ jobs:
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
-      garage:
-        image: dxflrs/garage:v2.6.0
-        env:
-          GARAGE_RPC_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
-          GARAGE_ADMIN_TOKEN: ci-admin-token
-          GARAGE_DEFAULT_ACCESS_KEY: GKCItestaccesskey01
-          GARAGE_DEFAULT_SECRET_KEY: ci-only-secret-key-for-garage-tests
-          GARAGE_DEFAULT_BUCKET: raderah-ci
-        ports: ["9000:3900", "9001:3903"]
-        options: >-
-          --health-cmd "/garage status" --health-interval 5s --health-timeout 5s --health-retries 20 --health-start-period 10s
-          --mount type=bind,source=${{ github.workspace }}/infra/garage/garage.toml,target=/etc/garage.toml
     env:
       DATABASE_URL: postgresql://raderah_ci:ci_only_password@127.0.0.1:5432/raderah_test
       REDIS_URL: redis://127.0.0.1:6379/0
@@ -170,6 +158,44 @@ jobs:
       - run: npm ci
       - run: npm run build -w @raderah/shared
       - run: npm run db:generate -w @raderah/api
+      # the storage smoke (below) imports the compiled API's real StorageService
+      - run: npm run build -w @raderah/api
+      # GitHub Actions starts `services:` before the job's steps — i.e. before actions/checkout — so a service
+      # container can never bind-mount a repository file (the first run failed with "bind source path does not
+      # exist: …/infra/garage/garage.toml"). Garage is started here, after the checkout, with the CI-only
+      # configuration and the same throwaway credentials this job's S3_* variables carry.
+      - name: Start Garage (S3) with the CI configuration and wait for its health check
+        run: |
+          set -euo pipefail
+          docker rm -f garage > /dev/null 2>&1 || true
+          docker run -d --name garage \
+            --health-cmd "/garage status" --health-interval 2s --health-timeout 5s \
+            --health-retries 30 --health-start-period 5s \
+            -v "$PWD/infra/garage/garage.ci.toml:/etc/garage.toml:ro" \
+            -p 127.0.0.1:9000:3900 -p 127.0.0.1:9001:3903 \
+            -e GARAGE_RPC_SECRET=0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100 \
+            -e GARAGE_ADMIN_TOKEN=ci-admin-token \
+            -e GARAGE_DEFAULT_ACCESS_KEY=GKCItestaccesskey01 \
+            -e GARAGE_DEFAULT_SECRET_KEY=ci-only-secret-key-for-garage-tests \
+            -e GARAGE_DEFAULT_BUCKET=raderah-ci \
+            dxflrs/garage:v2.6.0 /garage server --single-node --default-bucket
+          status=unknown
+          for i in $(seq 1 90); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' garage 2> /dev/null || echo missing)
+            [ "$status" = healthy ] && break
+            [ "$status" = unhealthy ] && break
+            sleep 1
+          done
+          echo "Garage health: $status after ${i}s"
+          if [ "$status" != healthy ]; then
+            echo "::group::Garage container state"
+            docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} oom={{.State.OOMKilled}}' garage || true
+            echo "::endgroup::"
+            echo "::group::Garage logs"
+            docker logs garage 2>&1 | tail -60 || true
+            echo "::endgroup::"
+            exit 1
+          fi
       - name: Migrate an empty test database
         run: npm run db:migrate -w @raderah/api
       - name: Migration drift check (database == schema.prisma)
@@ -177,6 +203,9 @@ jobs:
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Unit + integration tests (coverage)
         run: npm test -w @raderah/api -- --coverage
+      # proves the S3 driver against the real Garage this job started (no Jest suite connects to it)
+      - name: Storage smoke against the CI Garage (put → get → presigned link → delete → bucket check)
+        run: node --env-file=apps/api/.env.test scripts/storage-smoke.mjs
       - name: Development seed applies to a fresh database and is idempotent
         working-directory: apps/api
         env:
