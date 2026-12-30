@@ -80,7 +80,7 @@ export async function apiPaged<T>(
 
 const EMPTY_META = (n: number): PageMeta => ({ page: 1, pageSize: n, total: n, totalPages: 1 });
 
-async function envelope<T>(path: string, options: RequestOptions = {}): Promise<ApiOk<T>> {
+export async function envelope<T>(path: string, options: RequestOptions = {}): Promise<ApiOk<T>> {
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";

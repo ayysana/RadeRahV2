@@ -32,6 +32,12 @@ links, `RESTRICTED` files need an active enrolment) is stored in S3-compatible o
 (`STORAGE_DRIVER=s3` in production; `memory` elsewhere) and the magazine's four real articles are managed
 through the articles CMS (`/api/v1/articles`, Markdown bodies, drafts invisible until published).
 
+Payments (Phase 5): a wallet ledger with a one-time welcome bonus, orders with frozen prices, checkout
+by wallet or by gateway (ZarinPal / IDPay adapters behind one interface), verification with the gateway
+on callback, reconciliation, invoices and staff refunds (`/api/v1/payments`, `/me/wallet`, `/me/orders`,
+`/me/invoices`). `PAYMENT_PROVIDER=disabled` by default; `fake` exists for development/tests only and
+is refused in production. **No real gateway has been exercised yet** (no merchant account).
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

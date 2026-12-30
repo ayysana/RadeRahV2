@@ -49,6 +49,13 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `S3_FORCE_PATH_STYLE` | – | `true` | Path-style addressing (Garage and most S3-compatible services). |
 | `UPLOAD_MAX_MB` | – | `25` | Largest upload accepted through the API (raw body). If you raise it, raise nginx's `client_max_body_size` for `/api/v1/files/upload` too (`infra/nginx/snippets/locations.conf`, 26 MB by default). |
 | `DOWNLOAD_LINK_SECONDS` | – | `600` | Lifetime of signed download links. |
+| `PAYMENT_PROVIDER` | – | `disabled` | `disabled` (online payments off; wallet still works) \| `zarinpal` \| `idpay` \| `fake` (development/tests only — **refused in production**). |
+| `PAYMENT_SANDBOX` | – | `false` | Gateways' sandbox mode. Refused in production (no sandbox payments on a live site). |
+| `ZARINPAL_MERCHANT_ID` | ✔ (secret) | *(empty)* | Required when `PAYMENT_PROVIDER=zarinpal`. |
+| `IDPAY_API_KEY` | ✔ (secret) | *(empty)* | Required when `PAYMENT_PROVIDER=idpay`. |
+| `ZARINPAL_BASE_URL` / `IDPAY_BASE_URL` | – | `https://payment.zarinpal.com` / `https://api.idpay.ir/v1.1` | Gateway API origins; `https://` required in production. |
+| `PAYMENT_TIMEOUT_MS` | – | `15000` | Outbound gateway call timeout (1000–60000). |
+| `PUBLIC_WEB_URL` | ✔ | – | Also used for payment callbacks (`/api/v1/payments/callback/<gateway>`) and the result page redirects — must be the public address the gateway can reach. |
 
 ## Compose / infrastructure (`infra/.env.prod`)
 

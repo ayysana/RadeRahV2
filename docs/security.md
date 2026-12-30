@@ -98,3 +98,19 @@ performs the comprehensive review and lists the verification results.
 | **Reverse proxy**: nginx keeps the 1 MB default for SPA/JSON traffic and allows 26 MB on `/api/v1/files/upload` only (must stay ≥ `UPLOAD_MAX_MB`); the config is exercised by CI starting the web image | `infra/nginx/snippets/locations.conf` | CI `docker` job |
 
 Not in this phase (by design): virus scanning of uploads (uploads are staff-only and served as attachments, never executed or inlined; a scanner can be added behind `StorageService.put` before launch), per-user upload quotas (only staff upload). 🟡 S3 driver verified against a local Garage instance, not against the production provider.
+
+## Phase 5 — payments, wallet and invoices (implemented and tested against the documented gateway contracts; 🟡 live gateways not exercised)
+
+| Control | Where | Verified by |
+| --- | --- | --- |
+| **No fake or sandbox gateway in production**: `PAYMENT_PROVIDER` must be `zarinpal`, `idpay` or `disabled`; `fake` and `PAYMENT_SANDBOX=true` stop the boot; a real gateway needs its credential and an `https://` API origin | `config/env.ts` | `env.test.ts` |
+| **Never trust the client or the callback**: the amount sent to the gateway is the server's stored value (order total / validated top-up — an `amountToman` sent for an order is ignored by the schema); `Status=OK` on the callback is not proof; the status is set by the gateway's verify answer only | `payments.service.ts`, `gateways.ts` | `billing.integration.test.ts` ("lied" callback, ignored amount) |
+| **Exactly-once settlement**: row lock on the payment + status re-check in one transaction together with the ledger row / order update / invoice; duplicate callbacks, reconcile ticks and manual checks never credit twice | `payments.service.ts` | `billing.integration.test.ts` |
+| **Gateway answer classification**: network errors, timeouts and 5xx are *not conclusive* — the payment stays open (never declared failed or paid); only a gateway statement (code/status or a 4xx error body) closes it; error text is sanitised to one short secret-free line | `gateways.ts` | `gateways.test.ts` |
+| **Wallet integrity**: append-only ledger, `FOR UPDATE` lock, DB CHECKs (non-negative balance, sign per kind), welcome bonus once per account (partial unique index) | `wallet.service.ts`, migration | `billing.integration.test.ts` |
+| **Callback hardening**: public but Origin-exempt only by path, rate limited per IP (each call costs an outbound request), reference validated (≤ 120 chars), our echoed `gatewayOrderId` must match for IDPay, unknown references land on a generic error page without distinguishing "unknown" from "belongs to someone else" | `billing.controllers.ts`, `auth.constants.ts` | `billing.integration.test.ts` |
+| **Ownership**: payments, orders and invoices are readable by their owner (staff with `finance.*` for administration) only; staff sessions have no wallet (`403`); all administration is RBAC-protected and audited (`billing.*` actions); a manual refund is recorded as such — money is never claimed to have moved | controllers, `audit` | `billing.integration.test.ts` |
+| **Credentials**: `ZARINPAL_MERCHANT_ID` / `IDPAY_API_KEY` travel only in the outbound body/headers and are never logged, echoed or included in errors | `gateways.ts` | `gateways.test.ts` |
+| **Personal data sent to gateways**: the learner's mobile (as the gateways' fraud-check hint) and the purchase description; documented for the privacy notice | `payments.service.ts` | manual |
+
+Not in this phase: refunds *through the gateway's own API* are not implemented (ZarinPal refunds need panel-side permission, IDPay has no refund endpoint) — staff refunds either return the money to the wallet or are recorded as manual refunds; settlements are handled in the gateway panels. 🟡 The real gateways were not exercised (no merchant account): both adapters are implemented and tested against the published contracts only.

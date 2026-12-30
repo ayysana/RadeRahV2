@@ -14,9 +14,10 @@ import type { Cat, Major, SpecialCourse } from "./courses";
 import type { EduFile } from "./learn";
 import type { Article } from "./articles";
 import { money, uid } from "./data";
-import { ApiError, api, uploadRaw } from "./api";
+import { ApiError, api, envelope, uploadRaw } from "./api";
 import { isStaff, useAuth } from "./auth";
 import { useCatalog, toSpecialCourse, type CatalogStatus } from "./catalog";
+import type { OrderDto, PaymentConfigDto, PaymentInitiatedDto, WalletDto } from "@raderah/shared";
 import { articleInputFor, toArticle, toEduFile } from "./library";
 
 /* ================= تایپ‌ها ================= */
@@ -26,18 +27,16 @@ export interface WalletTx {
   title: string;
   amount: number; /* مثبت = شارژ، منفی = خرید */
 }
-/* رکورد محلی هر حساب: فقط کیف پول (تا فاز ۵) و تاریخچهٔ تراکنش‌های نمایشی. هویت، ثبت‌نام‌ها و
-   نظرات همیشه از سرور می‌آیند. */
+/* رکورد محلی هر حساب (نام/ایمیل برای همگام‌سازی محلی). هویت، ثبت‌نام‌ها، نظرات و کیف پول
+   همیشه از سرور می‌آیند؛ هیچ عدد مالی در مرورگر ذخیره نمی‌شود. */
 export interface User {
   id: string;
   name: string;
   email: string;
   phone: string | null;
   role: "user" | "admin";
-  balance: number;
   blocked?: boolean;
   enrolled: string[]; /* courseId[] — ثبت‌نام‌های فعّال از سرور */
-  history: WalletTx[];
   joined: number;
 }
 export interface ContactMsg {
@@ -104,7 +103,7 @@ export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
 /* ================= مشتق‌سازی کاربر از هویت واقعی ================= */
 export const deriveUser = (principal: PrincipalDto | null, record: User | undefined, enrolled: string[] = record?.enrolled ?? []): User | null => {
   if (!principal) return null;
-  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", balance: 0, enrolled: [], history: [], joined: Date.now() };
+  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", enrolled: [], joined: Date.now() };
   return {
     ...base,
     id: principal.id,
@@ -152,7 +151,15 @@ interface Ctx {
   delReview: (courseId: string) => Promise<string | null>;
   /** کارمند: تأیید یا رد نظر با دلیل */
   moderateReview: (id: string, status: "APPROVED" | "REJECTED", reason?: string) => Promise<string | null>;
-  addFunds: (amount: number) => void; /* کیف پول محلی تا فاز ۵ */
+  /* کیف پول و پرداخت (فاز ۵ — همه از سرور) */
+  wallet: WalletDto | null;
+  /** تنظیمات عمومی درگاه (null = هنوز بارگذاری نشده) */
+  paymentConfig: PaymentConfigDto | null;
+  refreshWallet: () => Promise<void>;
+  /** شارژ از درگاه: موفق یعنی مرورگر به صفحهٔ درگاه فرستاده می‌شود؛ وگرنه متن خطا */
+  topup: (amountToman: number) => Promise<string | null>;
+  createOrder: (courseIds: string[]) => Promise<{ order: OrderDto; reused: boolean } | string>;
+  payWithWallet: (orderId: string) => Promise<OrderDto | string>;
   /* کتابخانهٔ فایل‌ها و مقالات (سرور) */
   libraryStatus: "idle" | "loading" | "ready" | "error";
   libraryError: string | null;
@@ -181,6 +188,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [myEnrollments, setMyEnrollments] = useState<EnrollmentDto[]>([]);
   const [myEnrollmentsStatus, setMyEnrollmentsStatus] = useState<"idle" | "loading" | "ready">("idle");
   const [myReviews, setMyReviews] = useState<ReviewDto[]>([]);
+  const [wallet, setWallet] = useState<WalletDto | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfigDto | null>(null);
 
   useEffect(() => {
     try {
@@ -212,11 +221,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try { setMyReviews(await api<ReviewDto[]>("me/reviews")); } catch { /* offline */ }
   };
 
-  /* با ورود/خروج حساب، ثبت‌نام‌ها و نظرات از سرور خوانده می‌شوند */
-  useEffect(() => {
-    void refreshEnrollments();
-    void refreshReviews();
-  }, [principal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const record = useMemo(() => (principal ? state.users.find((u) => u.id === principal.id) : undefined), [state.users, principal]);
   const enrolledIds = useMemo(() => myEnrollments.filter((e) => e.status === "ACTIVE" || e.status === "COMPLETED").map((e) => e.courseId), [myEnrollments]);
@@ -257,6 +261,55 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshLibrary();
   }, [principal?.id]);
+
+  /* کیف پول: موجودی و دفتر تراکنش‌ها فقط از سرور */
+  const refreshWallet = async () => {
+    if (!principal || isStaff(principal)) { setWallet(null); return; }
+    try {
+      setWallet(await api<WalletDto>("me/wallet"));
+    } catch { /* آفلاین: آخرین موجودی می‌ماند */ }
+  };
+
+  const topup = async (amountToman: number) => {
+    try {
+      const res = await api<PaymentInitiatedDto>("payments", { method: "POST", body: { purpose: "WALLET_TOPUP", amountToman } });
+      if (!res.payUrl) return "درگاه پیوند پرداخت نداد؛ دوباره تلاش کن.";
+      window.location.assign(res.payUrl); // ادامهٔ پرداخت در صفحهٔ درگاه
+      return null;
+    } catch (e) {
+      return errText(e, "اتصال به درگاه ممکن نشد.");
+    }
+  };
+
+  const createOrder = async (courseIds: string[]) => {
+    try {
+      // the order is `data`; `reused` travels in `meta`
+      const res = await envelope<OrderDto>("me/orders", { method: "POST", body: { courseIds } });
+      return { order: res.data, reused: (res.meta as { reused?: unknown } | undefined)?.reused === true };
+    } catch (e) {
+      return errText(e, "ساخت سفارش ممکن نشد.");
+    }
+  };
+
+  const payWithWallet = async (orderId: string) => {
+    try {
+      const order = await api<OrderDto>(`me/orders/${orderId}/pay`, { method: "POST", body: {} });
+      await refreshWallet();
+      await refreshEnrollments();
+      return order;
+    } catch (e) {
+      return errText(e, "پرداخت با کیف پول ممکن نشد.");
+    }
+  };
+
+  /* با ورود/خروج حساب، ثبت‌نام‌ها و نظرات از سرور خوانده می‌شوند */
+  useEffect(() => {
+    void refreshEnrollments();
+    void refreshReviews();
+    void refreshWallet();
+    // public payment settings (which gateway, if any, is active here)
+    api<PaymentConfigDto>("payments/config").then(setPaymentConfig).catch(() => setPaymentConfig(null));
+  }, [principal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value: Ctx = {
     state,
@@ -351,16 +404,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     },
 
-    addFunds: (amount) => {
-      if (!user) return;
-      patchUser(user.id, (u) => ({
-        ...u,
-        balance: u.balance + amount,
-        history: [{ id: uid(), date: Date.now(), title: "شارژ کیف پول", amount }, ...u.history],
-      }));
-      toast(`${money(amount)} به کیف پولت اضافه شد.`);
-    },
-
+    wallet,
+    paymentConfig,
+    refreshWallet,
+    topup,
+    createOrder,
+    payWithWallet,
     saveFile: async (f, upload) => {
       try {
         const exists = state.files.some((x) => x.id === f.id);

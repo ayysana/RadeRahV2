@@ -19,6 +19,7 @@ import { LearningModule } from "./learning/learning.module.js";
 import { SpotPlayerModule } from "./spotplayer/index.js";
 import { StorageModule } from "./storage/index.js";
 import { LibraryModule } from "./library/index.js";
+import { BillingModule } from "./billing/index.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
@@ -45,6 +46,7 @@ import { LibraryModule } from "./library/index.js";
     SpotPlayerModule,
     StorageModule,
     LibraryModule,
+    BillingModule,
     HealthModule,
   ],
   providers: [

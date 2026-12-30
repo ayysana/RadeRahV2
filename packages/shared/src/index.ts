@@ -122,7 +122,9 @@ const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 
 /** تبدیل همهٔ ارقام فارسی/عربی به انگلیسی */
 export const toEnDigits = (value: string): string =>
-  value.replace(/[۰-۹]/g, (d) => String(FA_DIGITS.indexOf(d))).replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+  value
+    .replace(/[۰-۹]/g, (d) => String(FA_DIGITS.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
 
 /** نمایش ارقام انگلیسی با رقم‌های فارسی */
 export const toFaDigits = (value: string | number): string =>
@@ -162,14 +164,18 @@ export type OtpRequestInput = z.infer<typeof otpRequestSchema>;
 
 export const otpVerifySchema = z.object({
   phone: phoneField,
-  code: z.string().trim().max(12).transform((v, ctx) => {
-    const d = toEnDigits(v);
-    if (!/^\d{6}$/.test(d)) {
-      ctx.addIssue({ code: "custom", message: "کد تایید باید ۶ رقم باشد." });
-      return z.NEVER;
-    }
-    return d;
-  }),
+  code: z
+    .string()
+    .trim()
+    .max(12)
+    .transform((v, ctx) => {
+      const d = toEnDigits(v);
+      if (!/^\d{6}$/.test(d)) {
+        ctx.addIssue({ code: "custom", message: "کد تایید باید ۶ رقم باشد." });
+        return z.NEVER;
+      }
+      return d;
+    }),
 });
 export type OtpVerifyInput = z.infer<typeof otpVerifySchema>;
 
@@ -186,14 +192,18 @@ export const staffLoginSchema = z.object({
 });
 export const totpCodeSchema = z.object({
   ticket: z.string().min(16).max(200),
-  code: z.string().trim().max(12).transform((v, ctx) => {
-    const d = toEnDigits(v);
-    if (!/^\d{6}$/.test(d)) {
-      ctx.addIssue({ code: "custom", message: "کد یک‌بارمصرف باید ۶ رقم باشد." });
-      return z.NEVER;
-    }
-    return d;
-  }),
+  code: z
+    .string()
+    .trim()
+    .max(12)
+    .transform((v, ctx) => {
+      const d = toEnDigits(v);
+      if (!/^\d{6}$/.test(d)) {
+        ctx.addIssue({ code: "custom", message: "کد یک‌بارمصرف باید ۶ رقم باشد." });
+        return z.NEVER;
+      }
+      return d;
+    }),
 });
 export const recoveryCodeSchema = z.object({
   ticket: z.string().min(16).max(200),
@@ -201,7 +211,12 @@ export const recoveryCodeSchema = z.object({
 });
 export const acceptInvitationSchema = z.object({
   token: z.string().min(16).max(200),
-  password: z.string().min(10).max(200).regex(/[A-Za-z]/, "رمز باید حداقل یک حرف داشته باشد").regex(/\d/, "رمز باید حداقل یک رقم داشته باشد"),
+  password: z
+    .string()
+    .min(10)
+    .max(200)
+    .regex(/[A-Za-z]/, "رمز باید حداقل یک حرف داشته باشد")
+    .regex(/\d/, "رمز باید حداقل یک رقم داشته باشد"),
   fullName: z.string().trim().min(3).max(60).optional(),
 });
 export const staffInvitationSchema = z.object({
@@ -213,7 +228,12 @@ export type StaffInvitationInput = z.infer<typeof staffInvitationSchema>;
 
 export const passwordChangeSchema = z.object({
   currentPassword: z.string().min(1).max(200),
-  newPassword: z.string().min(10).max(200).regex(/[A-Za-z]/, "رمز باید حداقل یک حرف داشته باشد").regex(/\d/, "رمز باید حداقل یک رقم داشته باشد"),
+  newPassword: z
+    .string()
+    .min(10)
+    .max(200)
+    .regex(/[A-Za-z]/, "رمز باید حداقل یک حرف داشته باشد")
+    .regex(/\d/, "رمز باید حداقل یک رقم داشته باشد"),
 });
 
 /** کلید نوع نشست: دانش‌آموز یا کارمند */
@@ -285,7 +305,9 @@ export const adminUserUpdateSchema = z
     status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
     role: z.enum(ROLES).optional(),
   })
-  .refine((v) => v.status !== undefined || v.role !== undefined, { message: "حداقل یکی از فیلدها الزامی است." });
+  .refine((v) => v.status !== undefined || v.role !== undefined, {
+    message: "حداقل یکی از فیلدها الزامی است.",
+  });
 export type AdminUserUpdateInput = z.infer<typeof adminUserUpdateSchema>;
 
 export const auditQuerySchema = searchSchema.extend({
@@ -464,7 +486,11 @@ export interface OverviewDto {
 
 /* ---------- اسکیماهای ورودی ---------- */
 export const progressUpdateSchema = z.object({
-  positionSec: z.coerce.number().int().min(0).max(60 * 60 * 20),
+  positionSec: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(60 * 60 * 20),
 });
 export const reviewUpsertSchema = z.object({
   rating: z.coerce.number().int().min(1, "امتیاز بین ۱ تا ۵ باشد").max(5, "امتیاز بین ۱ تا ۵ باشد"),
@@ -487,7 +513,10 @@ const slug = z
   .string()
   .trim()
   .toLowerCase()
-  .regex(/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/, "نشانی باید فقط حروف کوچک انگلیسی، عدد و خط تیره باشد (حداقل ۲ حرف)");
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/,
+    "نشانی باید فقط حروف کوچک انگلیسی، عدد و خط تیره باشد (حداقل ۲ حرف)",
+  );
 const sortField = z.coerce.number().int().min(0).max(10_000).default(0);
 /* در اسکیمای ویرایش، ترتیب فقط وقتی ارسال شود تغییر می‌کند (پیش‌فرضِ sortField در PATCH اعمال نمی‌شود) */
 const sortOptional = z.coerce.number().int().min(0).max(10_000).optional();
@@ -538,18 +567,25 @@ export const courseUpsertSchema = z.object({
 export const courseUpdateSchema = courseUpsertSchema.partial().extend({ sortOrder: sortOptional });
 export type CourseUpsertInput = z.infer<typeof courseUpsertSchema>;
 export type CourseUpdateInput = z.infer<typeof courseUpdateSchema>;
-export const courseItemInputSchema = z.object({
-  id: z.string().trim().min(1).max(26).optional(), // موجود = همان آیتم به‌روزرسانی می‌شود
-  title: z.string().trim().min(2).max(160),
-  kind: z.enum(["VIDEO", "SESSION", "FILE", "QUIZ"]).optional(),
-  durationSec: z.coerce.number().int().min(0).max(60 * 60 * 20).optional(),
-  externalUrl: z.string().trim().max(600).optional(),
-  /** hosted video (SpotPlayer) — only for VIDEO items */
-  spotItemId: z.string().trim().min(1).max(60).optional(),
-  isPublished: z.boolean().optional(),
-}).refine((v) => v.spotItemId === undefined || v.kind === undefined || v.kind === "VIDEO", {
-  message: "فقط آیتم‌های ویدئو می‌توانند ویدئوی میزبان‌شده داشته باشند.",
-});
+export const courseItemInputSchema = z
+  .object({
+    id: z.string().trim().min(1).max(26).optional(), // موجود = همان آیتم به‌روزرسانی می‌شود
+    title: z.string().trim().min(2).max(160),
+    kind: z.enum(["VIDEO", "SESSION", "FILE", "QUIZ"]).optional(),
+    durationSec: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(60 * 60 * 20)
+      .optional(),
+    externalUrl: z.string().trim().max(600).optional(),
+    /** hosted video (SpotPlayer) — only for VIDEO items */
+    spotItemId: z.string().trim().min(1).max(60).optional(),
+    isPublished: z.boolean().optional(),
+  })
+  .refine((v) => v.spotItemId === undefined || v.kind === undefined || v.kind === "VIDEO", {
+    message: "فقط آیتم‌های ویدئو می‌توانند ویدئوی میزبان‌شده داشته باشند.",
+  });
 export const spotLicenceQuerySchema = searchSchema.extend({
   status: z.enum(["PENDING", "ACTIVE", "FAILED", "REVOKED"]).optional(),
   userId: z.string().trim().min(1).max(26).optional(),
@@ -616,12 +652,24 @@ export const fileUploadQuerySchema = z.object({
 export type FileUploadQuery = z.infer<typeof fileUploadQuerySchema>;
 export const fileCreateExternalSchema = z.object({
   ...fileCore,
-  sizeBytes: z.coerce.number().int().min(0).max(10 * 1024 ** 3).optional(),
+  sizeBytes: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(10 * 1024 ** 3)
+    .optional(),
   mimeType: z.string().trim().max(120).optional(),
-  externalUrl: z.string().trim().url().max(600).refine((u) => /^https?:\/\//i.test(u), "لینک باید با http یا https شروع شود"),
+  externalUrl: z
+    .string()
+    .trim()
+    .url()
+    .max(600)
+    .refine((u) => /^https?:\/\//i.test(u), "لینک باید با http یا https شروع شود"),
 });
 export type FileCreateExternalInput = z.infer<typeof fileCreateExternalSchema>;
-export const fileUpdateSchema = fileCreateExternalSchema.partial().extend({ externalUrl: z.string().trim().url().max(600).optional() });
+export const fileUpdateSchema = fileCreateExternalSchema
+  .partial()
+  .extend({ externalUrl: z.string().trim().url().max(600).optional() });
 export type FileUpdateInput = z.infer<typeof fileUpdateSchema>;
 export const fileQuerySchema = searchSchema.extend({ category: z.string().trim().min(1).max(60).optional() });
 export type FileQuery = z.infer<typeof fileQuerySchema>;
@@ -678,3 +726,134 @@ export const articleQuerySchema = searchSchema.extend({
   status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(), // staff only
 });
 export type ArticleQuery = z.infer<typeof articleQuerySchema>;
+
+/* ───────────── Phase 5: wallet, orders, payments, invoices ───────────── */
+
+export type WalletTxnKind = "WELCOME_BONUS" | "TOPUP" | "PURCHASE" | "REFUND" | "ADJUSTMENT";
+export interface WalletTransactionDto {
+  id: string;
+  kind: WalletTxnKind;
+  /** signed: positive = credit, negative = debit */
+  amountToman: number;
+  balanceAfterToman: number;
+  description: string;
+  orderId: string | null;
+  paymentId: string | null;
+  createdAt: string;
+}
+export interface WalletDto {
+  balanceToman: number;
+  updatedAt: string;
+  recent: WalletTransactionDto[];
+}
+/** what the client needs to know before starting a payment (public) */
+export interface PaymentConfigDto {
+  /** null = online payments are not available on this deployment */
+  provider: "zarinpal" | "idpay" | null;
+  sandbox: boolean;
+  minTopupToman: number;
+  maxTopupToman: number;
+  welcomeBonusToman: number;
+}
+
+const gatewaySchema = z.enum(["zarinpal", "idpay"]);
+export const topupAmountSchema = z.object({
+  amountToman: z.coerce.number().int().min(1_000).max(500_000_000), // the configured min/max are enforced by the API against settings
+  gateway: gatewaySchema.optional(),
+});
+export type TopupInput = z.infer<typeof topupAmountSchema>;
+
+export const paymentCreateSchema = z.discriminatedUnion("purpose", [
+  topupAmountSchema.extend({ purpose: z.literal("WALLET_TOPUP") }),
+  z.object({
+    purpose: z.literal("ORDER"),
+    orderId: z.string().trim().min(1).max(26),
+    gateway: gatewaySchema.optional(),
+  }),
+]);
+export type PaymentCreateInput = z.infer<typeof paymentCreateSchema>;
+
+export type OrderStatus = "PENDING" | "PAID" | "CANCELLED" | "REFUNDED";
+export interface OrderItemDto {
+  courseId: string;
+  title: string;
+  priceToman: number;
+}
+export interface OrderDto {
+  id: string;
+  status: OrderStatus;
+  totalToman: number;
+  items: OrderItemDto[];
+  paidWith: string | null;
+  paidAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+export const orderCreateSchema = z.object({
+  courseIds: z.array(z.string().trim().min(1).max(60)).min(1).max(20),
+});
+export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
+
+export type PaymentPurpose = "WALLET_TOPUP" | "ORDER";
+export type PaymentStatus = "PENDING" | "PAID" | "FAILED";
+export interface PaymentDto {
+  id: string;
+  purpose: PaymentPurpose;
+  orderId: string | null;
+  amountToman: number;
+  gateway: "ZARINPAL" | "IDPAY";
+  status: PaymentStatus;
+  /** the gateway's reference after verification (ref_id / track_id) */
+  reference: string | null;
+  description: string;
+  failureReason: string | null;
+  initiatedAt: string;
+  paidAt: string | null;
+}
+export interface PaymentInitiatedDto {
+  payment: PaymentDto;
+  /** where the learner continues the payment — only present after the gateway accepted the request */
+  payUrl: string | null;
+}
+
+export type InvoiceKind = "PURCHASE" | "TOPUP";
+export interface InvoiceDto {
+  id: string;
+  no: number;
+  userId: string;
+  kind: InvoiceKind;
+  amountToman: number;
+  orderId: string | null;
+  paymentId: string | null;
+  buyerName: string;
+  buyerPhone: string | null;
+  items: OrderItemDto[] | null;
+  issuedAt: string;
+}
+
+/** staff: manual credit (positive) or debit (negative) */
+export const walletAdjustSchema = z.object({
+  deltaToman: z
+    .number()
+    .int()
+    .refine((n) => n !== 0 && Math.abs(n) <= 1_000_000_000, "مبلغ باید غیرصفر باشد"),
+  reason: z.string().trim().min(3).max(200),
+});
+export type WalletAdjustInput = z.infer<typeof walletAdjustSchema>;
+
+export const orderRefundSchema = z.object({
+  /** WALLET = the total returns to the learner's wallet · MANUAL = refunded outside the system (recorded only) */
+  method: z.enum(["WALLET", "MANUAL"]),
+  note: z.string().trim().min(3).max(200),
+});
+export type OrderRefundInput = z.infer<typeof orderRefundSchema>;
+
+export const orderQuerySchema = searchSchema.extend({
+  status: z.enum(["PENDING", "PAID", "CANCELLED", "REFUNDED"]).optional(),
+});
+export type OrderQuery = z.infer<typeof orderQuerySchema>;
+export const paymentQuerySchema = searchSchema.extend({
+  status: z.enum(["PENDING", "PAID", "FAILED"]).optional(),
+  gateway: z.enum(["ZARINPAL", "IDPAY"]).optional(),
+});
+export type PaymentQuery = z.infer<typeof paymentQuerySchema>;

@@ -144,6 +144,23 @@ const baseSchema = z.object({
   UPLOAD_MAX_MB: z.coerce.number().int().min(1).max(200).default(25),
   /** download links handed to clients stay valid this long */
   DOWNLOAD_LINK_SECONDS: z.coerce.number().int().min(60).max(7 * 86_400).default(600),
+  /* ───────── payments (Phase 5) ───────── */
+  /** `disabled` (online payments off) | `zarinpal` | `idpay` | `fake` (tests only — refused in production) */
+  PAYMENT_PROVIDER: z.enum(["disabled", "zarinpal", "idpay", "fake"]).default("disabled"),
+  /** gateway sandbox mode — refused in production (no sandbox/mock payments on a live site) */
+  PAYMENT_SANDBOX: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  /** merchant id from the ZarinPal panel (required when PAYMENT_PROVIDER=zarinpal) */
+  ZARINPAL_MERCHANT_ID: z.string().trim().default(""),
+  /** API key from the IDPay dashboard (required when PAYMENT_PROVIDER=idpay) */
+  IDPAY_API_KEY: z.string().trim().default(""),
+  /** gateway base URLs — only overridden for tests or an approved proxy */
+  ZARINPAL_BASE_URL: z.string().trim().url().default("https://payment.zarinpal.com"),
+  IDPAY_BASE_URL: z.string().trim().url().default("https://api.idpay.ir/v1.1"),
+  /** outbound gateway call timeout */
+  PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(15_000),
 });
 
 export type Env = z.infer<typeof baseSchema>;
@@ -246,6 +263,26 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
   }
   if (env.SPOTPLAYER_TEST_MODE) {
     ctx.addIssue({ code: "custom", path: ["SPOTPLAYER_TEST_MODE"], message: "test licences are refused in production" });
+  }
+  if (env.PAYMENT_PROVIDER === "fake") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["PAYMENT_PROVIDER"],
+      message: "production never runs a fake gateway: PAYMENT_PROVIDER must be zarinpal, idpay or disabled",
+    });
+  } else if (env.PAYMENT_PROVIDER === "zarinpal" && !env.ZARINPAL_MERCHANT_ID) {
+    ctx.addIssue({ code: "custom", path: ["ZARINPAL_MERCHANT_ID"], message: "ZARINPAL_MERCHANT_ID is required when PAYMENT_PROVIDER=zarinpal" });
+  } else if (env.PAYMENT_PROVIDER === "idpay" && !env.IDPAY_API_KEY) {
+    ctx.addIssue({ code: "custom", path: ["IDPAY_API_KEY"], message: "IDPAY_API_KEY is required when PAYMENT_PROVIDER=idpay" });
+  }
+  if (env.PAYMENT_SANDBOX) {
+    ctx.addIssue({ code: "custom", path: ["PAYMENT_SANDBOX"], message: "gateway sandbox mode is refused in production" });
+  }
+  if (env.PAYMENT_PROVIDER !== "disabled" && !env.ZARINPAL_BASE_URL.startsWith("https://") && env.PAYMENT_PROVIDER === "zarinpal") {
+    ctx.addIssue({ code: "custom", path: ["ZARINPAL_BASE_URL"], message: "production requires an https:// ZARINPAL_BASE_URL" });
+  }
+  if (env.PAYMENT_PROVIDER === "idpay" && !env.IDPAY_BASE_URL.startsWith("https://")) {
+    ctx.addIssue({ code: "custom", path: ["IDPAY_BASE_URL"], message: "production requires an https:// IDPAY_BASE_URL" });
   }
   if (!env.TRUST_PROXY) {
     ctx.addIssue({

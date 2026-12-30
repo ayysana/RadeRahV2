@@ -23,6 +23,11 @@ export class SettingsService implements OnModuleDestroy {
     this.cache.clear();
   }
 
+  /** Drops every cached value (tests, or after a direct database fix). */
+  invalidateAll(): void {
+    this.cache.clear();
+  }
+
   async get<K extends SettingDefKey>(name: K): Promise<SettingValue<K>> {
     const def = SETTING_DEFS[name];
     const hit = this.cache.get(def.key);

@@ -1,0 +1,583 @@
+import { randomBytes } from "node:crypto";
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { ApiErrorCode } from "@raderah/shared";
+import type {
+  PaymentConfigDto,
+  PaymentCreateInput,
+  PaymentDto,
+  PaymentInitiatedDto,
+  PaymentQuery,
+  PaymentStatus,
+} from "@raderah/shared";
+import { AuditAction, AuditService } from "../audit/index.js";
+import { AppConfigService } from "../config/index.js";
+import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
+import { PrismaService } from "../prisma/index.js";
+import { RateLimitService } from "../ratelimit/index.js";
+import { SettingsService } from "../settings/index.js";
+import type { Payment, Prisma } from "../generated/prisma/client.js";
+import type { PrincipalUser, RequestInfo } from "../auth/principal.js";
+import {
+  FakeGateway,
+  IdpayProvider,
+  PaymentGatewayProvider,
+  ZarinpalProvider,
+  type GatewayName,
+  type GatewayVerdict,
+} from "./gateways.js";
+import { InvoiceService } from "./invoices.service.js";
+import { OrdersService, orderItems } from "./orders.service.js";
+import { WalletService } from "./wallet.service.js";
+
+/** how often open payments are compared with the gateway (runs in every API instance) */
+export const RECONCILE_INTERVAL_MS = 60_000;
+/** a payment younger than this is left to its callback */
+const RECONCILE_MIN_AGE_MS = 60_000;
+/** after this the callback is not expected any more; we keep asking the gateway until it answers */
+const RECONCILE_MAX_AGE_MS = 30 * 60_000;
+const RECONCILE_BATCH = 25;
+const INITIATE_PER_USER = { limit: 10, windowSec: 600 };
+const CHECK_PER_USER = { limit: 30, windowSec: 600 };
+const CALLBACK_PER_IP = { limit: 60, windowSec: 60 };
+const SYSTEM_REQ: RequestInfo = { userAgent: "raderah-billing" };
+const ZARINPAL_SANDBOX = "https://sandbox.zarinpal.com";
+
+export const toPaymentDto = (p: Payment): PaymentDto => ({
+  id: p.id,
+  purpose: p.purpose,
+  orderId: p.orderId,
+  amountToman: p.amountToman,
+  gateway: p.gateway,
+  status: p.status,
+  reference: p.reference,
+  description: p.description,
+  failureReason: p.failureReason,
+  initiatedAt: p.initiatedAt.toISOString(),
+  paidAt: p.paidAt?.toISOString() ?? null,
+});
+
+/**
+ * Gateway payments. The flow never trusts anything but the gateway's verify call:
+ *   1. `initiate`     — amount taken from OUR record (order total / validated top-up), request
+ *                       sent to the gateway, authority stored.
+ *   2. gateway redirect → `callback` — parameters only locate the payment; then we ask the
+ *                       gateway ourselves (the amount we stored, never one from the URL).
+ *   3. `settle`       — one transaction: payment PAID + wallet credit or order PAID + invoice.
+ *   4. `reconcile`    — open payments are re-checked every minute, so a learner who closes the
+ *                       tab before the redirect still gets what they paid for.
+ */
+@Injectable()
+export class PaymentsService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger(PaymentsService.name);
+  /** the active gateway — null means online payments are off on this deployment */
+  readonly gateway: PaymentGatewayProvider | null = null;
+  readonly fake: FakeGateway | null = null;
+  /** public address of the SPA (also hosts /api): callbacks land on it, results redirect to it */
+  readonly webUrl: string;
+  private timer: NodeJS.Timeout | null = null;
+  private ticking = false;
+
+  constructor(
+    private readonly configSvc: AppConfigService,
+    private readonly prisma: PrismaService,
+    private readonly wallet: WalletService,
+    private readonly orders: OrdersService,
+    private readonly invoices: InvoiceService,
+    private readonly settings: SettingsService,
+    private readonly rateLimit: RateLimitService,
+    private readonly audit: AuditService,
+  ) {
+    const env = configSvc.env;
+    this.webUrl = (
+      env.PUBLIC_WEB_URL || (env.NODE_ENV === "production" ? "" : "http://127.0.0.1:3000")
+    ).replace(/\/+$/, "");
+    switch (env.PAYMENT_PROVIDER) {
+      case "zarinpal":
+        this.gateway = new ZarinpalProvider({
+          merchantId: env.ZARINPAL_MERCHANT_ID,
+          baseUrl:
+            env.PAYMENT_SANDBOX && env.ZARINPAL_BASE_URL === "https://payment.zarinpal.com"
+              ? ZARINPAL_SANDBOX
+              : env.ZARINPAL_BASE_URL,
+          timeoutMs: env.PAYMENT_TIMEOUT_MS,
+        });
+        break;
+      case "idpay":
+        this.gateway = new IdpayProvider({
+          apiKey: env.IDPAY_API_KEY,
+          baseUrl: env.IDPAY_BASE_URL,
+          sandbox: env.PAYMENT_SANDBOX,
+          timeoutMs: env.PAYMENT_TIMEOUT_MS,
+        });
+        break;
+      case "fake":
+        this.fake = new FakeGateway("zarinpal", this.webUrl);
+        this.gateway = this.fake;
+        break;
+      default:
+        this.gateway = null;
+    }
+  }
+
+  onModuleInit(): void {
+    if (!this.gateway) return;
+    this.timer = setInterval(() => void this.reconcile(), RECONCILE_INTERVAL_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** What the client needs before showing a "pay" button (public, no secrets). */
+  async config(): Promise<PaymentConfigDto> {
+    const [minTopupToman, maxTopupToman, welcomeBonusToman] = await Promise.all([
+      this.settings.get("PAYMENT_MIN_TOPUP_TOMAN"),
+      this.settings.get("PAYMENT_MAX_TOPUP_TOMAN"),
+      this.settings.get("WALLET_WELCOME_BONUS_TOMAN"),
+    ]);
+    return {
+      provider: this.gateway?.name ?? null,
+      sandbox: this.configSvc.env.PAYMENT_SANDBOX || this.gateway instanceof FakeGateway,
+      minTopupToman,
+      maxTopupToman,
+      welcomeBonusToman,
+    };
+  }
+
+  private gatewayFor(requested?: "zarinpal" | "idpay"): PaymentGatewayProvider {
+    const gateway = this.gateway;
+    if (!gateway) {
+      throw new ApiError(
+        ApiErrorCode.SERVICE_UNAVAILABLE,
+        "پرداخت آنلاین فعلاً فعال نیست؛ با موجودی کیف پول پرداخت کن یا با پشتیبانی تماس بگیر.",
+        {},
+      );
+    }
+    // the fake gateway may impersonate either gateway so both callback shapes can be exercised
+    if (this.fake && requested && this.fake.name !== requested) this.fake.name = requested;
+    if (requested && gateway.name !== requested)
+      throw invalid("این درگاه روی این سایت فعال نیست.", { details: { gateway: gateway.name } });
+    return gateway;
+  }
+
+  private callbackUrl(gateway: GatewayName): string {
+    return `${this.webUrl}/api/v1/payments/callback/${gateway}`;
+  }
+
+  async initiate(
+    actor: PrincipalUser,
+    input: PaymentCreateInput,
+    req: RequestInfo,
+  ): Promise<PaymentInitiatedDto> {
+    const gateway = this.gatewayFor(input.gateway);
+    if (actor.role !== "STUDENT") throw forbidden("کیف پول و پرداخت فقط برای حساب دانش‌آموزی است.");
+    const limit = await this.rateLimit.consume(
+      `pay:init:${actor.userId}`,
+      INITIATE_PER_USER.limit,
+      INITIATE_PER_USER.windowSec,
+    );
+    if (!limit.allowed) {
+      throw new ApiError(
+        ApiErrorCode.RATE_LIMITED,
+        "درخواست‌های پرداخت بیش از حد مجاز است؛ کمی بعد دوباره تلاش کن.",
+        {
+          details: { retryAfterSeconds: limit.retryAfterSeconds },
+        },
+      );
+    }
+    // ── the amount is always OURS, never a value from the request for orders ──
+    let amountToman: number;
+    let orderId: string | null = null;
+    let description: string;
+    if (input.purpose === "WALLET_TOPUP") {
+      const [min, max] = await Promise.all([
+        this.settings.get("PAYMENT_MIN_TOPUP_TOMAN"),
+        this.settings.get("PAYMENT_MAX_TOPUP_TOMAN"),
+      ]);
+      if (input.amountToman < min || input.amountToman > max) {
+        throw invalid(
+          `مبلغ شارژ باید بین ${min.toLocaleString("en-US")} و ${max.toLocaleString("en-US")} تومان باشد.`,
+          { details: { min, max } },
+        );
+      }
+      amountToman = input.amountToman;
+      description = `افزایش اعتبار کیف پول (${amountToman.toLocaleString("en-US")} تومان)`;
+    } else {
+      const order = await this.prisma.order.findUnique({ where: { id: input.orderId } });
+      if (!order || order.userId !== actor.userId) throw notFound("سفارش");
+      if (order.status === "PAID") throw conflict("این سفارش قبلاً پرداخت شده است.");
+      if (order.status !== "PENDING" || order.expiresAt < new Date())
+        throw new ApiError(ApiErrorCode.GONE, "این سفارش منقضی شده است؛ دوباره سفارش بده.");
+      amountToman = order.totalToman;
+      orderId = order.id;
+      description = `خرید: ${orderItems(order.items)
+        .map((i) => i.title)
+        .join("، ")}`;
+    }
+
+    const payment = await this.prisma.payment.create({
+      data: {
+        userId: actor.userId,
+        purpose: input.purpose,
+        orderId,
+        amountToman,
+        gateway: gateway.name.toUpperCase() as Payment["gateway"],
+        gatewayOrderId: `RR-${randomBytes(8).toString("hex").toUpperCase()}`,
+        description: description.slice(0, 255),
+      },
+    });
+    const phone =
+      (await this.prisma.user.findUnique({ where: { id: actor.userId }, select: { phone: true } }))?.phone ??
+      null;
+    const result = await gateway.request({
+      amountToman,
+      callbackUrl: this.callbackUrl(gateway.name),
+      description,
+      gatewayOrderId: payment.gatewayOrderId,
+      phone,
+    });
+    if (!result.ok) {
+      // the gateway never opened a payment: nothing to verify later, the learner can simply retry
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED", finishedAt: new Date(), failureReason: result.error.slice(0, 200) },
+      });
+      this.audit.log({
+        action: AuditAction.PAYMENT_INITIATED,
+        actorId: actor.userId,
+        actorName: actor.fullName,
+        entityType: "payment",
+        entityId: payment.id,
+        metadata: {
+          gateway: gateway.name,
+          amountToman,
+          purpose: payment.purpose,
+          accepted: false,
+          reason: result.error,
+        },
+        req,
+      });
+      this.log.warn(`payment ${payment.id}: ${gateway.name} refused the request — ${result.error}`);
+      throw new ApiError(
+        ApiErrorCode.SERVICE_UNAVAILABLE,
+        "درگاه پرداخت درخواست را نپذیرفت؛ کمی بعد دوباره تلاش کن.",
+        {
+          details: { reason: result.error },
+        },
+      );
+    }
+    const saved = await this.prisma.payment.update({
+      where: { id: payment.id },
+      data: { authority: result.authority },
+    });
+    this.audit.log({
+      action: AuditAction.PAYMENT_INITIATED,
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      entityType: "payment",
+      entityId: payment.id,
+      metadata: { gateway: gateway.name, amountToman, purpose: payment.purpose, accepted: true },
+      req,
+    });
+    return { payment: toPaymentDto(saved), payUrl: result.payUrl };
+  }
+
+  /**
+   * The gateway redirects here after the bank page. The query string only *finds* the payment —
+   * `Status=OK` and friends prove nothing — and we then ask the gateway ourselves.
+   */
+  async handleCallback(
+    gatewayName: string,
+    query: Record<string, string>,
+    req: RequestInfo,
+  ): Promise<string> {
+    const result = (p: string, error = ""): string =>
+      `${this.webUrl}/#/pay/result?${error ? `error=${encodeURIComponent(error)}` : `p=${encodeURIComponent(p)}`}`;
+    const limit = await this.rateLimit.consume(
+      `pay:cb:${req.ip ?? "unknown"}`,
+      CALLBACK_PER_IP.limit,
+      CALLBACK_PER_IP.windowSec,
+    );
+    if (!limit.allowed)
+      throw new ApiError(ApiErrorCode.RATE_LIMITED, "درخواست‌های بازگشت از درگاه بیش از حد مجاز است.", {
+        details: { retryAfterSeconds: limit.retryAfterSeconds },
+      });
+    try {
+      this.gatewayFor(gatewayName as "zarinpal" | "idpay");
+    } catch {
+      return result("", "gateway"); // no (other) gateway is active here
+    }
+    const authority = gatewayName === "zarinpal" ? query.Authority : query.id;
+    if (!authority || authority.length > 120) return result("", "notfound");
+    const payment = await this.prisma.payment.findUnique({ where: { authority } });
+    // the gateway also echoes our own reference: both must match the stored payment
+    if (
+      !payment ||
+      payment.gateway.toLowerCase() !== gatewayName ||
+      (gatewayName === "idpay" && query.order_id !== payment.gatewayOrderId)
+    ) {
+      this.log.warn(`callback for an unknown ${gatewayName} payment was refused`);
+      return result("", "notfound");
+    }
+    await this.verifyAndSettle(payment, "callback", req);
+    return result(payment.id);
+  }
+
+  /** Learner ("بررسی وضعیت") or staff: asks the gateway now. Only open payments are checked. */
+  async check(actor: PrincipalUser, paymentId: string, req: RequestInfo): Promise<PaymentDto> {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || (payment.userId !== actor.userId && actor.role === "STUDENT")) throw notFound("پرداخت");
+    if (payment.status !== "PENDING" || !payment.authority || !this.gateway) return toPaymentDto(payment);
+    const limit = await this.rateLimit.consume(
+      `pay:check:${actor.userId}`,
+      CHECK_PER_USER.limit,
+      CHECK_PER_USER.windowSec,
+    );
+    if (!limit.allowed) {
+      throw new ApiError(ApiErrorCode.RATE_LIMITED, "بررسی وضعیت را کمی بعد دوباره انجام بده.", {
+        details: { retryAfterSeconds: limit.retryAfterSeconds },
+      });
+    }
+    await this.verifyAndSettle(payment, "check", req);
+    return toPaymentDto(await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } }));
+  }
+
+  async get(actor: PrincipalUser, paymentId: string): Promise<PaymentDto> {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || (payment.userId !== actor.userId && actor.role === "STUDENT")) throw notFound("پرداخت");
+    // a payment that was verified but whose order was not fully delivered (process stopped in between)
+    if (payment.status === "PAID" && payment.orderId) {
+      const order = await this.prisma.order.findUnique({ where: { id: payment.orderId } });
+      if (order) await this.orders.deliver(order);
+    }
+    return toPaymentDto(payment);
+  }
+
+  async listMine(
+    userId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: PaymentDto[]; meta: ReturnType<typeof pageMeta> }> {
+    const { skip, take } = skipTake(page, pageSize);
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.payment.count({ where: { userId } }),
+      this.prisma.payment.findMany({ where: { userId }, orderBy: { initiatedAt: "desc" }, skip, take }),
+    ]);
+    return { items: rows.map(toPaymentDto), meta: pageMeta(total, page, pageSize) };
+  }
+
+  private async verifyAndSettle(
+    payment: Payment,
+    source: "callback" | "check" | "reconcile",
+    req: RequestInfo,
+  ): Promise<void> {
+    if (!this.gateway || payment.status !== "PENDING" || !payment.authority) return;
+    const verdict = await this.gateway
+      .verify({
+        amountToman: payment.amountToman,
+        authority: payment.authority,
+        gatewayOrderId: payment.gatewayOrderId,
+      })
+      .catch((e: unknown): GatewayVerdict => ({ outcome: "ERROR", detail: (e as Error).message }));
+    await this.settle(payment.id, verdict, source, req);
+  }
+
+  /**
+   * Applies the gateway's verdict. Idempotent under concurrency (row lock + status re-check):
+   * a second callback, a reconcile tick and a manual check can never credit twice.
+   */
+  async settle(
+    paymentId: string,
+    verdict: GatewayVerdict,
+    source: "callback" | "check" | "reconcile",
+    req: RequestInfo,
+  ): Promise<PaymentStatus> {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment) throw notFound("پرداخت");
+    if (payment.status === "PAID" && payment.orderId) {
+      const order = await this.prisma.order.findUnique({ where: { id: payment.orderId } });
+      if (order) await this.orders.deliver(order);
+    }
+    if (payment.status !== "PENDING") return payment.status;
+    if (verdict.outcome === "ERROR") {
+      this.log.warn(`payment ${paymentId}: gateway verdict not conclusive (${source}) — ${verdict.detail}`);
+      return payment.status;
+    }
+    if (verdict.outcome === "PENDING") {
+      this.log.log(`payment ${paymentId}: gateway says not final yet — ${verdict.detail}`);
+      return payment.status;
+    }
+    const paid = verdict.outcome === "PAID" || verdict.outcome === "ALREADY_VERIFIED";
+    const buyer = await this.buyer(payment.userId);
+    const now = new Date();
+    const reason = verdict.outcome === "UNPAID" ? verdict.detail : "";
+    const reference =
+      verdict.outcome === "PAID" || verdict.outcome === "ALREADY_VERIFIED" ? verdict.reference : "";
+    const outcome = await this.prisma.transaction(async (tx) => {
+      const locked = (
+        await tx.$queryRaw<Payment[]>`SELECT * FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`
+      )[0]!;
+      if (locked.status === "PAID") return "already" as const;
+      if (locked.status !== "PENDING") return "closed" as const;
+      if (!paid) {
+        await tx.payment.update({
+          where: { id: paymentId },
+          data: { status: "FAILED", finishedAt: now, failureReason: reason.slice(0, 200) },
+        });
+        return "failed" as const;
+      }
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: "PAID",
+          reference: reference.slice(0, 120),
+          paidAt: now,
+          verifiedAt: now,
+          finishedAt: now,
+          failureReason: null,
+        },
+      });
+      if (locked.purpose === "WALLET_TOPUP") {
+        const wallet = await this.wallet.lock(tx, locked.userId);
+        await this.wallet.apply(tx, wallet, {
+          kind: "TOPUP",
+          amountToman: locked.amountToman,
+          paymentId: locked.id,
+          description: "افزایش اعتبار کیف پول",
+        });
+        await this.invoices.issue(tx, {
+          kind: "TOPUP",
+          userId: locked.userId,
+          amountToman: locked.amountToman,
+          paymentId: locked.id,
+          buyerName: buyer.name,
+          buyerPhoneEnc: buyer.phoneEnc,
+        });
+      } else if (locked.orderId) {
+        await this.orders.markPaidInTx(tx, locked.orderId, locked.gateway, now, buyer, locked.id);
+      }
+      return "paid" as const;
+    });
+
+    if (outcome === "paid") {
+      if (verdict.outcome === "ALREADY_VERIFIED") {
+        // the gateway verified earlier (e.g. our first settle did not commit) — completed now
+        this.log.warn(`payment ${paymentId}: gateway reported an earlier verification; completed locally`);
+      }
+      this.audit.log({
+        action: AuditAction.PAYMENT_PAID,
+        entityId: paymentId,
+        entityType: "payment",
+        actorId: payment.userId,
+        metadata: {
+          gateway: payment.gateway,
+          amountToman: payment.amountToman,
+          purpose: payment.purpose,
+          orderId: payment.orderId,
+          via: source,
+          again: verdict.outcome === "ALREADY_VERIFIED",
+        },
+        req,
+      });
+      if (payment.orderId) {
+        const order = await this.prisma.order.findUnique({ where: { id: payment.orderId } });
+        if (order) await this.orders.deliver(order);
+      }
+    } else if (outcome === "failed") {
+      this.audit.log({
+        action: AuditAction.PAYMENT_FAILED,
+        entityId: paymentId,
+        entityType: "payment",
+        actorId: payment.userId,
+        metadata: {
+          gateway: payment.gateway,
+          amountToman: payment.amountToman,
+          reason,
+          via: source,
+        },
+        req,
+      });
+    }
+    return outcome === "paid"
+      ? "PAID"
+      : outcome === "failed"
+        ? "FAILED"
+        : (await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } })).status;
+  }
+
+  async findByAuthority(authority: string): Promise<Payment | null> {
+    return this.prisma.payment.findUnique({ where: { authority } });
+  }
+
+  private async buyer(userId: string): Promise<{ name: string; phoneEnc: string | null }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { fullName: true, phone: true },
+    });
+    if (!user) throw notFound("حساب");
+    return { name: user.fullName, phoneEnc: user.phone };
+  }
+
+  /** Open payments are re-verified with the gateway; this also covers learners who never returned. */
+  async reconcile(): Promise<{ checked: number }> {
+    if (!this.gateway || this.ticking) return { checked: 0 };
+    this.ticking = true;
+    try {
+      const now = Date.now();
+      const open = await this.prisma.payment.findMany({
+        where: {
+          status: "PENDING",
+          authority: { not: null },
+          initiatedAt: {
+            gte: new Date(now - RECONCILE_MAX_AGE_MS),
+            lte: new Date(now - RECONCILE_MIN_AGE_MS),
+          },
+        },
+        orderBy: { initiatedAt: "asc" },
+        take: RECONCILE_BATCH,
+      });
+      for (const payment of open) {
+        try {
+          await this.verifyAndSettle(payment, "reconcile", SYSTEM_REQ);
+        } catch (e) {
+          this.log.warn(`reconcile: payment ${payment.id} — ${(e as Error).message}`);
+        }
+      }
+      const expiredOrders = await this.orders.expirePending();
+      const delivered = await this.orders.deliverPending();
+      if (expiredOrders || delivered)
+        this.log.log(`reconcile: ${expiredOrders} expired orders closed, ${delivered} paid orders delivered`);
+      return { checked: open.length };
+    } catch (e) {
+      this.log.error(`reconcile tick failed: ${(e as Error).message}`);
+      return { checked: 0 };
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  // ---------- administration ----------
+
+  async list(
+    query: PaymentQuery,
+  ): Promise<{ items: Array<PaymentDto & { userId: string }>; meta: ReturnType<typeof pageMeta> }> {
+    const where: Prisma.PaymentWhereInput = {};
+    if (query.status) where.status = query.status;
+    if (query.gateway) where.gateway = query.gateway;
+    const { skip, take } = skipTake(query.page, query.pageSize);
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.payment.count({ where }),
+      this.prisma.payment.findMany({ where, orderBy: { initiatedAt: "desc" }, skip, take }),
+    ]);
+    return {
+      items: rows.map((p) => ({ ...toPaymentDto(p), userId: p.userId })),
+      meta: pageMeta(total, query.page, query.pageSize),
+    };
+  }
+
+  /** Staff: force a verification with the gateway right now (same path as the learner's check). */
+  async adminCheck(paymentId: string, actor: PrincipalUser, req: RequestInfo): Promise<PaymentDto> {
+    return this.check(actor, paymentId, req); // staff pass the owner check in `check`
+  }
+}

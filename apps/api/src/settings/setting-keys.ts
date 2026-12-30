@@ -50,6 +50,31 @@ export const SETTING_DEFS = {
     isPublic: true,
     defaultValue: "۰۲۱-۹۱۰۸۸۴۵۰",
   },
+  /* ───────── billing — Phase 5 ───────── */
+  WALLET_WELCOME_BONUS_TOMAN: {
+    key: "wallet.welcomeBonusToman",
+    group: "billing",
+    label: "هدیهٔ خوش‌آمدگویی (تومان) — ۰ یعنی بدون هدیه",
+    schema: z.number().int().min(0).max(100_000_000),
+    isPublic: true,
+    defaultValue: 50_000,
+  },
+  PAYMENT_MIN_TOPUP_TOMAN: {
+    key: "payment.minTopupToman",
+    group: "billing",
+    label: "حداقل شارژ کیف پول (تومان)",
+    schema: z.number().int().min(1_000).max(50_000_000),
+    isPublic: true,
+    defaultValue: 10_000,
+  },
+  PAYMENT_MAX_TOPUP_TOMAN: {
+    key: "payment.maxTopupToman",
+    group: "billing",
+    label: "حداکثر شارژ کیف پول (تومان)",
+    schema: z.number().int().min(10_000).max(50_000_000), // the gateways' ceiling is 500 000 000 rial
+    isPublic: true,
+    defaultValue: 50_000_000,
+  },
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingDefKey = keyof typeof SETTING_DEFS;

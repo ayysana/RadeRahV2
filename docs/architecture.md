@@ -55,6 +55,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | **Typed settings registry** | `system_settings` is the only "config table": every key is registered in `settings/setting-keys.ts` with a zod schema, a group and a default. No free-form keys. |
 | **Garage instead of MinIO** | MinIO's open-source server is archived/unmaintained (no security updates). Garage v2.6 is a maintained S3-compatible server; the storage adapter is generic, so Iranian S3-compatible providers (ArvanCloud, Liara "Space", …) can be configured by environment. |
 | **Fail-fast configuration** | `config/env.ts` validates the whole environment at boot; insecure production values (wildcard CORS, missing Redis, console OTP provider, mock gateways…) stop the process before it listens. |
+| **Money is decided server-side** (Phase 5) | Integers in toman, a ledger with DB CHECKs and row locks, and one rule for payments: `PAID` only after the gateway's verify call, with the amount we stored — the browser, callback parameters and status fields prove nothing. Gateways sit behind one small interface (`PaymentGatewayProvider`) with two real adapters and a fake one refused in production. |
 | **Object storage behind one port** (`StorageService`) | The same S3 client (`@aws-sdk/client-s3`, path-style, checksums only when required) works with Garage, ArvanCloud, Liara…; an in-memory implementation serves development and tests and is refused in production. Uploads are raw binary bodies with metadata in the query string (no multipart parsing, no temporary files), stored under content-addressed keys so identical files share one object. |
 
 ## 4. Module map (grows per phase)
@@ -66,6 +67,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | 2 | `catalog` (public catalog/search/reviews and DTO mappers), `content` (majors, categories, courses, items), `learning` (enrolment, progress, reviews, administration) |
 | 3 | `spotplayer` (panel API provider + development mock, licence lifecycle, web-player cookie sync `/spotx`, licence administration) |
 | 4 | `storage` (global `StorageService`: s3 / memory drivers, keys, presigned links), `library` (files: upload, external links, downloads with enrolment rules; articles CMS) |
+| 5 | `billing` (`gateways.ts`: ZarinPal / IDPay adapters + fake gateway; `WalletService` ledger; `OrdersService` baskets, wallet payment, delivery; `PaymentsService` initiation, callback, settlement, reconciliation; `InvoiceService`) |
 
 Frontend (Phase 2): the approved pages no longer read the catalogue from the JS bundle. `src/lib/catalog.tsx`
 (`CatalogProvider`) loads `GET /catalog` once per app load and exposes majors/courses plus tree helpers;

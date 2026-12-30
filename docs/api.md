@@ -176,9 +176,57 @@ The web app reads `GET /files` and `GET /articles` through `src/lib/store.tsx` (
 the article body with `GET /articles/:id` when a reader opens an article; the admin panel's "فایل‌ها" and
 "مقالات" tabs call the staff routes above (upload uses `uploadRaw` with the browser `File`'s bytes).
 
+## Phase 5 — wallet, orders, gateway payments and invoices
+
+All money is integer **toman** on the server. The wallet balance is a cache of an append-only ledger
+(`wallet_transactions`): every change is one ledger row written in the same transaction as the balance update under a
+`FOR UPDATE` row lock, so the balance can never go below zero and every toman is accountable. Payments follow one rule:
+**a payment is `PAID` only after the gateway's own verify call says so** — never because a callback parameter, a browser or a
+status field claims it. The amount sent to the gateway is always the one the server stored (the order total or a validated
+top-up), never a value taken from the request for orders or from the callback URL.
+
+### Student routes (session kind `STUDENT`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/me/wallet` | `WalletDto { balanceToman, updatedAt, recent[] }` (last 20 ledger rows). Opening the wallet grants the welcome bonus **once per account** if it was not granted yet (also for accounts created before Phase 5). Staff sessions → `403`. |
+| `GET` | `/me/wallet/transactions?page&pageSize` | `WalletTransactionDto[]` + `meta`. |
+| `POST` | `/me/orders` | `{ courseIds[] }` → `OrderDto`, `meta.reused`. Prices are frozen at creation (`items[]`), the order expires after 30 min; free courses are rejected (enrol directly), courses already owned are left out, unpublished courses → `409`. The same basket opened again while still open returns the open order. |
+| `GET` | `/me/orders` · `GET /me/orders/:id` | Own orders (`404` for anyone else's). A `PAID` order whose enrolment is missing is delivered when its owner reads it. |
+| `DELETE` | `/me/orders/:id` | Cancels an unpaid order. (A gateway payment that is verified later re-opens it — the money is honoured.) |
+| `POST` | `/me/orders/:id/pay` | Pays the whole order with the wallet balance in one transaction (debit → `PAID` → invoice); then enrolls the learner. Insufficient balance → `402` with `{ balanceToman, shortfallToman }`. Idempotent: a paid order debits nothing again. |
+| `GET` | `/me/invoices` · `GET /me/invoices/:id` | `InvoiceDto` — issued once per successful payment (sequential numbers from a Postgres sequence). |
+| `GET` | `/payments/config` | **public**: `{ provider, sandbox, minTopupToman, maxTopupToman, welcomeBonusToman }` — what the client needs to show the right buttons (no secrets). |
+| `POST` | `/payments` | `{ purpose: "WALLET_TOPUP", amountToman }` or `{ purpose: "ORDER", orderId }` (+ optional `gateway`). Returns `PaymentInitiatedDto { payment, payUrl }` — the client redirects to `payUrl`. Limits: min/max top-up from settings; per-user initiation rate limit; `409`/`410` for paid / expired orders; gateway refusal → `503` and the payment is recorded `FAILED`. |
+| `GET` | `/payments` · `GET /payments/:id` | Own payments (the result page reads this after the redirect). `authority` and `gatewayOrderId` are never exposed. |
+| `POST` | `/payments/:id/check` | "بررسی وضعیت": asks the gateway now for an open payment (rate limited). |
+| `GET`/`POST` | `/payments/callback/:gateway` | **public** (server-to-server; Origin-exempt, rate limited per IP). Locates the payment by the gateway's reference, **then verifies with the gateway** and redirects (302) to the SPA result page (`/#/pay/result?p=<id>`; unknown/mismatched reference → `…?error=notfound`). |
+
+### Administration (staff; `finance.read` / `finance.manage`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/admin/orders?status&page&pageSize` · `GET /admin/payments?status&gateway&page&pageSize` | Lists with the owner `userId` (`finance.read`). |
+| `POST` | `/admin/payments/:id/check` | Forces a gateway verification (`finance.manage`). |
+| `POST` | `/admin/orders/:id/refund` | `{ method: "WALLET" \| "MANUAL", note }` → order `REFUNDED`. `WALLET` credits the total back as one `REFUND` ledger row; `MANUAL` only records a refund made outside the system (no money is ever claimed to have moved). Enrolments that came from this purchase (`source PAYMENT`) are cancelled through the learning service, so hosted-video licences are blocked too. |
+| `POST` | `/admin/users/:userId/wallet/adjust` | `{ deltaToman (≠ 0, signed), reason }` — manual credit/debit, audited; cannot overdraw (`402`). |
+
+**Reconciliation** (every API instance, every 60 s): open payments aged 1–30 min are re-verified with the gateway (a learner
+who closed the tab before the redirect still gets what they paid for; a gateway that cannot be reached leaves the payment
+open — it is never declared failed on a network error), unpaid orders past their TTL are cancelled, and paid orders whose
+courses were not delivered are completed. All three steps are idempotent (row locks + status re-check).
+
+Gateways (contracts in `billing/gateways.ts`): **ZarinPal v4** (`/pg/v4/payment/request.json`, `/pg/StartPay/{authority}`,
+`/pg/v4/payment/verify.json`; toman, `currency: IRT`; `code 100` = verified, `101` = verified before) and **IDPay v1.1**
+(`POST /payment`, `POST /payment/verify`; **rial = toman × 10**; `X-API-KEY`, `X-SANDBOX` only in sandbox; `status 100/101/200`
+= paid, `10` = waiting for the bank → stays open). `PAYMENT_PROVIDER=fake` is a clearly fake gateway for development/tests
+whose "bank page" (`/#/pay/fake`) ends in `GET /payments/fake/:authority/pay|cancel` → the real callback pipeline.
+
 ## Module map (filled in per phase)
 
 - Phase 0: `config`, `prisma`, `settings`, `health`, `logging`, `common`.
 - Phase 1: `crypto` (field cipher, TOTP), `ratelimit` (Redis), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, guards, MFA, invitations).
 - Phase 2: `catalog` (public catalog/search/reviews, DTO mappers, aggregates), `content` (majors/categories/courses/items management), `learning` (enrolment, progress, reviews, administration).
 - Phase 3: `spotplayer` (panel provider + mock, licence lifecycle, web-player cookie sync, licence administration).
+- Phase 4: `storage` (S3 / memory object storage port), `library` (files, downloads with enrolment rules, articles CMS).
+- Phase 5: `billing` (`gateways.ts` providers, `WalletService` ledger, `OrdersService` baskets + delivery, `PaymentsService` initiation / callback / settlement / reconciliation, `InvoiceService`).

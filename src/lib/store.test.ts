@@ -19,14 +19,16 @@ describe("store identity (derived from the real principal)", () => {
     expect(deriveUser(null, undefined)).toBeNull();
   });
 
-  it("creates a local record for a new account with no balance/enrolments", () => {
-    expect(deriveUser(principal(), undefined)).toMatchObject({ id: "cuid-1", name: "نگار موسوی", email: "", phone: "09121234567", role: "user", balance: 0, enrolled: [], history: [] });
+  it("creates a local record for a new account with no enrolments (money never lives in the browser)", () => {
+    expect(deriveUser(principal(), undefined)).toMatchObject({ id: "cuid-1", name: "نگار موسوی", email: "", phone: "09121234567", role: "user", enrolled: [] });
+    expect(deriveUser(principal(), undefined)).not.toHaveProperty("balance");
+    expect(deriveUser(principal(), undefined)).not.toHaveProperty("history");
   });
 
-  it("keeps local wallet/enrolment data but takes name/e-mail/role from the server", () => {
-    const record: User = { id: "cuid-1", name: "old", email: "old@x.ir", phone: null, role: "user", balance: 50_000, enrolled: ["c1"], history: [{ id: "t", date: 1, title: "شارژ", amount: 50_000 }], joined: 1 };
-    const u = deriveUser(principal({ fullName: "نگار", email: "new@x.ir" }), record);
-    expect(u).toMatchObject({ name: "نگار", email: "new@x.ir", balance: 50_000, enrolled: ["c1"], history: record.history, joined: 1 });
+  it("keeps the local record but takes name/e-mail/role from the server and enrolments from the argument", () => {
+    const record: User = { id: "cuid-1", name: "old", email: "old@x.ir", phone: null, role: "user", enrolled: ["c1"], joined: 1 };
+    const u = deriveUser(principal({ fullName: "نگار", email: "new@x.ir" }), record, ["c2"]);
+    expect(u).toMatchObject({ name: "نگار", email: "new@x.ir", enrolled: ["c2"], joined: 1 });
   });
 
   it("maps staff roles to the admin UI role and marks suspended accounts", () => {

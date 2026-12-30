@@ -115,3 +115,25 @@ Browser (headless Chromium, dev stack): the magazine lists the four real article
 fetches `GET /api/v1/articles/:id` and renders the approved layout (7 headings, 24 paragraphs); the files
 page shows its empty state and, after a staff member adds an external file in the admin panel's "فایل‌ها"
 tab, shows that file publicly; the modal's own validation blocks a file without upload or link.
+
+## Phase 5 — wallet, orders, payments and invoices
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| ZarinPal v4 contract (request URL/body in toman with `currency`, StartPay URL, `ex`-shaped errors, never opening without code 100 + authority; verify body with **our** amount, 100 → PAID, 101 → ALREADY_VERIFIED, other codes → UNPAID, 5xx/network → ERROR; merchant id never in errors) · IDPay v1.1 contract (rial ×10, `X-API-KEY`, `X-SANDBOX` only in sandbox, error body, verify statuses 100/101/200/10/7/4xx/5xx) · fake gateway behaviour · `toIranMobile` | `apps/api/src/billing/gateways.test.ts` (8) | unit |
+| Welcome bonus once per account (eagerly at sign-up and lazily), setting at grant time, staff have no wallet · staff adjust with reason, no overdraft, editors blocked, non-students 404 | `billing.integration.test.ts` — wallet (2) | integration |
+| Public config; min/max from settings; only the active gateway; a callback that merely says `Status=OK` leaves the payment `FAILED` and the wallet untouched; a real settlement credits once, issues an invoice, and a repeated callback changes nothing; foreign/unknown callbacks → error page; IDPay callback shape (GET and POST) | idem — gateway payments (4) | integration |
+| Gateway refusal → `503` + `FAILED` row; an inconclusive verify keeps the payment open and nothing is charged; reconciliation credits within its window only, is idempotent under a duplicate verdict, and closes expired orders | idem | integration |
+| Basket with frozen prices (later price changes ignored, same basket reused), `402` figures for insufficient balance, ownership (`404`), wallet payment → enrolment with source `PAYMENT` + invoice + one debit, idempotent second pay, purchased enrolments are not self-cancellable; gateway order payment ignores a client amount and re-opens a cancelled order when the money arrives; staff refund to wallet / manual refund (recorded only) end the purchase's access; RBAC | idem — orders (3) | integration |
+| Production refuses fake/sandbox gateways and gateways without credentials or with http origins | `config/env.test.ts` | unit |
+
+Run locally in this environment: API **137 tests / 17 suites**, web **17 tests / 4 suites**, all passing
+(PostgreSQL 18.7, Redis 7.4.12). CSS check: 790 preview rules preserved, 51 utility classes added.
+
+Browser (headless Chromium, dev stack with the **fake** gateway, clearly labelled): the header badge and the dashboard's wallet
+tab show the welcome bonus (۵۰٬۰۰۰) and the ledger; "شارژ از درگاه بانکی" opens the modal (sandbox notice), the payment lands
+on the fake "bank page", and paying returns to `/#/pay/result` with "پرداختت تأیید شد" and the credited amount (cancel →
+"پرداخت کامل نشد"); a priced course shows its fee and "پرداخت و ثبت‌نام" → `/#/checkout` shows fee/balance/total and pays
+from the wallet (→ lesson page) or online (fake bank → result page); invoices list two sequential numbers with a printable
+detail; the course is active afterwards. Bug found in the browser and fixed: the result page re-fetched in a loop
+(store callbacks changed identity every render — ~12 000 wallet requests in one session); now three requests per visit.

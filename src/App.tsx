@@ -12,6 +12,10 @@ import Contact from "./pages/Contact";
 import { CompleteProfile, Login, Signup } from "./pages/Auth";
 import { StaffAccept, StaffLogin } from "./pages/StaffAuth";
 import Dashboard from "./pages/Dashboard";
+import Checkout from "./pages/Checkout";
+import PayResult from "./pages/PayResult";
+import FakePay from "./pages/FakePay";
+import { InvoiceDetail, Invoices } from "./pages/Invoices";
 import Admin from "./pages/Admin";
 import Watch from "./pages/Watch";
 
@@ -49,6 +53,12 @@ export default function App() {
             <Route path="/staff/login" element={<StaffLogin />} />
             <Route path="/staff/accept" element={<StaffAccept />} />
             <Route path="/dashboard" element={<Dashboard />} />
+            {/* ───── پرداخت (فاز ۵) ───── */}
+            <Route path="/checkout" element={<Checkout />} />
+            <Route path="/pay/result" element={<PayResult />} />
+            <Route path="/pay/fake" element={<FakePay />} />
+            <Route path="/me/invoices" element={<Invoices />} />
+            <Route path="/me/invoices/:id" element={<InvoiceDetail />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

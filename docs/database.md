@@ -104,6 +104,20 @@ and re-seed.
 Object storage itself (S3-compatible: Garage, ArvanCloud, Liara, …) lives **outside** PostgreSQL: the
 database stores only the key and metadata. Backup therefore needs both (see §7).
 
+## 4d. Phase 5 — wallet ledger, orders, payments, invoices
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `wallets` | One per student (`userId` UNIQUE). `balanceToman` is a cache of the ledger — CHECK `>= 0`; always updated together with a ledger row under a row lock. |
+| `wallet_transactions` | Append-only ledger: `kind` (`WELCOME_BONUS` \| `TOPUP` \| `PURCHASE` \| `REFUND` \| `ADJUSTMENT`), signed `amountToman`, `balanceAfterToman`, optional `orderId` / `paymentId` / `createdBy`. CHECK: amount ≠ 0, balance ≥ 0, credits for bonus/top-up/refund, debits for purchases (adjustments either way). **Partial unique index** `wallet_transactions_welcome_bonus_once (userId) WHERE kind = 'WELCOME_BONUS'` — the bonus can exist once per account. |
+| `orders` | Basket of courses: `items` (JSONB array of `{ courseId, title, priceToman }` frozen at creation; CHECK: non-empty array, `totalToman > 0`), `status` (`PENDING` \| `PAID` \| `CANCELLED` \| `REFUNDED`; CHECK: a `PENDING`/`CANCELLED` order has no `paidWith`), `paidWith` (`WALLET` \| `ZARINPAL` \| `IDPAY`), `expiresAt` (30 min). |
+| `payments` | One row per gateway attempt: `purpose` (`WALLET_TOPUP` \| `ORDER`, CHECK consistent with `orderId`), `amountToman` (CHECK `> 0`), `gateway`, `status` (`PENDING` \| `PAID` \| `FAILED`), `authority` UNIQUE (ZarinPal authority / IDPay id), `gatewayOrderId` UNIQUE (our reference echoed on the callback), `reference` (gateway's `ref_id` / `track_id` after verification), `failureReason`, timestamps. |
+| `invoices` | Issued once per successful payment: `no` (sequential, **global sequence `invoice_no_seq`**, value taken with `nextval()` inside the issuing transaction — never a column default, so the schema diff stays clean), `kind` (`PURCHASE` \| `TOPUP`, CHECK: purchases carry a non-empty `items` array), sealed `buyerPhoneEnc`. FK to orders/payments `ON DELETE SET NULL`, to users `CASCADE`. |
+
+Migration: `20261230120000_billing` (6 enums, 5 tables, 1 sequence, CHECK constraints, FKs with cascade, indexes). Every
+money path runs in one interactive transaction with `SELECT … FOR UPDATE` on the row it changes (wallet, order, payment);
+concurrent callbacks, reconcile ticks and manual checks therefore settle a payment exactly once.
+
 ## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction

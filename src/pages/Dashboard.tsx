@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import { coursePath, type SpecialCourse } from "../lib/courses";
 import { fa, jDate, money, num } from "../lib/data";
 import { useStore, type WalletTx } from "../lib/store";
+import { toWalletTx } from "../lib/billing";
 import {
   IcArrow, IcBolt, IcCap, IcCard, IcChart, IcCheck, IcCog, IcDownload,
   IcMsg, IcOut, IcPlus, IcShield, IcTarget, IcWallet, Modal, Stars,
@@ -25,7 +26,7 @@ const CourseIcon = ({ c }: { c: SpecialCourse }) =>
   c.art === "propulsion" ? <IcCog className="h-6 w-6" /> : <IcBolt className="h-6 w-6" />;
 
 export default function Dashboard() {
-  const { user, ready, logout, addFunds, setProfile, toast, courses, getMajor, getCat, myEnrollments, myReviews, refreshReviews, refreshEnrollments, delReview } = useStore();
+  const { user, ready, logout, wallet, paymentConfig, topup, setProfile, toast, courses, getMajor, getCat, myEnrollments, myReviews, refreshReviews, refreshEnrollments, delReview } = useStore();
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>("overview");
   const [fundOpen, setFundOpen] = useState(false);
@@ -57,16 +58,21 @@ export default function Dashboard() {
     else toast("نظرت حذف شد.", "info");
   };
 
-  const pay = () => {
+  /* موجودی و دفتر تراکنش‌ها فقط از سرور */
+  const balance = wallet?.balanceToman ?? 0;
+  const history: WalletTx[] = (wallet?.recent ?? []).map(toWalletTx);
+  const onlineOff = !!paymentConfig && !paymentConfig.provider;
+  const minTopup = paymentConfig?.minTopupToman ?? 10_000;
+
+  /* شارژ واقعی: سرور درگاه را شروع می‌کند و مرورگر به صفحهٔ درگاه می‌رود؛ موجودی فقط پس از تأیید درگاه زیاد می‌شود */
+  const pay = async () => {
     const val = custom ? parseInt(custom.replace(/[^\d]/g, ""), 10) : amount;
-    if (!val || val < 10_000) { toast("حداقل مبلغ شارژ ۱۰ هزار تومان است.", "err"); return; }
+    if (!val || val < minTopup) { toast(`حداقل مبلغ شارژ ${num(minTopup)} تومان است.`, "err"); return; }
+    if (onlineOff) { toast("شارژ آنلاین فعلاً فعال نیست؛ با پشتیبانی تماس بگیر.", "err"); return; }
     setPaying(true);
-    setTimeout(() => {
-      addFunds(val);
-      setPaying(false);
-      setFundOpen(false);
-      setCustom("");
-    }, 1300);
+    const err = await topup(val);
+    if (err) { toast(err, "err"); setPaying(false); return; }
+    // در حال انتقال به درگاه
   };
 
   const saveProfile = () => {
@@ -117,7 +123,7 @@ export default function Dashboard() {
           {tab === "overview" && (
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {stat("موجودی کیف پول", money(user.balance), "text-saff")}
+                {stat("موجودی کیف پول", money(balance), "text-saff")}
                 {stat("دوره‌های من", fa(myCourses.length), "text-turq")}
                 {stat("نظرات ثبت‌شده", fa(myReviews.length), "text-turq")}
                 {stat("دوره‌های فعال سایت", fa(courses.length), "text-coral")}
@@ -193,8 +199,8 @@ export default function Dashboard() {
                     <button onClick={() => setTab("wallet")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">کیف پول ←</button>
                   </div>
                   <div className="space-y-2.5">
-                    {user.history.slice(0, 3).map((h) => <TxRow key={h.id} h={h} />)}
-                    {user.history.length === 0 && <p className="text-sm text-slate-500">تراکنشی نداری.</p>}
+                    {history.slice(0, 3).map((h) => <TxRow key={h.id} h={h} />)}
+                    {history.length === 0 && <p className="text-sm text-slate-500">تراکنشی نداری.</p>}
                   </div>
                 </div>
               </div>
@@ -263,14 +269,22 @@ export default function Dashboard() {
               <div className="relative overflow-hidden rounded-2xl border border-saff/30 bg-gradient-to-l from-pine/80 to-ink2 p-7">
                 <div className="pointer-events-none absolute -left-10 -top-10 h-40 w-40 rounded-full bg-saff/10 blur-2xl" />
                 <p className="text-sm font-bold text-slate-400">موجودی فعلی کیف پول</p>
-                <p className="mt-2 font-display text-5xl text-saff">{money(user.balance)}</p>
-                <button onClick={() => setFundOpen(true)} className="btn-saff mt-5"><IcCard className="h-5 w-5" /> شارژ از درگاه بانکی</button>
+                <p className="mt-2 font-display text-5xl text-saff">{money(balance)}</p>
+                <button onClick={() => setFundOpen(true)} disabled={onlineOff} className="btn-saff mt-5 disabled:cursor-not-allowed disabled:opacity-60">
+                  <IcCard className="h-5 w-5" /> {onlineOff ? "شارژ آنلاین فعلاً فعال نیست" : "شارژ از درگاه بانکی"}
+                </button>
+                {paymentConfig?.sandbox && paymentConfig.provider && (
+                  <p className="mt-3 text-xs font-bold text-saff">این سایت با درگاه آزمایشی کار می‌کند؛ پرداخت واقعی انجام نمی‌شود.</p>
+                )}
+                <div className="mt-4">
+                  <button onClick={() => nav("/me/invoices")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">صورتحساب‌ها ←</button>
+                </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
                 <h3 className="font-display text-xl text-slate-100">تاریخچهٔ تراکنش‌ها</h3>
                 <div className="mt-4 divide-y divide-slate-800">
-                  {user.history.map((h) => <TxRow key={h.id} h={h} big />)}
-                  {user.history.length === 0 && <p className="py-4 text-sm text-slate-500">تراکنشی ثبت نشده.</p>}
+                  {history.map((h) => <TxRow key={h.id} h={h} big />)}
+                  {history.length === 0 && <p className="py-4 text-sm text-slate-500">تراکنشی ثبت نشده.</p>}
                 </div>
               </div>
             </div>
@@ -361,10 +375,16 @@ export default function Dashboard() {
           <span className="mb-1.5 block text-xs font-bold text-slate-400">یا مبلغ دلخواه (تومان)</span>
           <input value={custom} onChange={(e) => setCustom(e.target.value)} className="inp" dir="ltr" placeholder="مثلاً 750000" inputMode="numeric" />
         </label>
-        <button onClick={pay} disabled={paying} className="btn-saff mt-5 w-full justify-center py-3 disabled:cursor-wait disabled:opacity-70">
-          {paying ? "در حال اتصال به درگاه بانک…" : <><IcCard className="h-5 w-5" /> پرداخت امن</>}
+        <button onClick={() => void pay()} disabled={paying || onlineOff} className="btn-saff mt-5 w-full justify-center py-3 disabled:cursor-wait disabled:opacity-70">
+          {paying ? "در حال اتصال به درگاه…" : <><IcCard className="h-5 w-5" /> پرداخت امن</>}
         </button>
-        <p className="mt-3 text-center text-[11px] text-slate-600">پرداخت آزمایشی (دمو) — هیچ پول واقعی جابه‌جا نمی‌شود.</p>
+        <p className="mt-3 text-center text-[11px] text-slate-600">
+          {onlineOff
+            ? "شارژ آنلاین فعلاً فعال نیست؛ برای افزایش موجودی با پشتیبانی تماس بگیر."
+            : paymentConfig?.sandbox
+              ? "پرداخت آزمایشی (درگاه Sandbox) — هیچ پول واقعی جابه‌جا نمی‌شود."
+              : "پرداخت روی صفحهٔ درگاه بانکی انجام می‌شود؛ موجودی فقط پس از تأیید بانک زیاد می‌شود."}
+        </p>
       </Modal>
     </section>
   );

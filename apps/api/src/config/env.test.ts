@@ -86,7 +86,9 @@ describe("environment validation", () => {
     expect(validateEnv(hardened()).SPOTPLAYER_PROVIDER).toBe("panel");
     expect(() => validateEnv(hardened({ SPOTPLAYER_PROVIDER: "mock" }))).toThrow(/SPOTPLAYER_PROVIDER/);
     expect(() => validateEnv(hardened({ SPOTPLAYER_API_KEY: "" }))).toThrow(/SPOTPLAYER_API_KEY/);
-    expect(() => validateEnv(hardened({ SPOTPLAYER_PANEL_URL: "http://panel.spotplayer.ir" }))).toThrow(/SPOTPLAYER_PANEL_URL/);
+    expect(() => validateEnv(hardened({ SPOTPLAYER_PANEL_URL: "http://panel.spotplayer.ir" }))).toThrow(
+      /SPOTPLAYER_PANEL_URL/,
+    );
     expect(() => validateEnv(hardened({ SPOTPLAYER_TEST_MODE: "true" }))).toThrow(/SPOTPLAYER_TEST_MODE/);
     expect(validateEnv({ ...base }).SPOTPLAYER_PROVIDER).toBe("mock"); // development default
   });
@@ -94,8 +96,40 @@ describe("environment validation", () => {
   it("refuses the in-memory storage driver and missing S3 settings in production", () => {
     expect(() => validateEnv(hardened({ STORAGE_DRIVER: "memory" }))).toThrow(/STORAGE_DRIVER/);
     expect(() => validateEnv(hardened({ S3_BUCKET: "" }))).toThrow(/S3_BUCKET/);
-    expect(() => validateEnv(hardened({ S3_ENDPOINT: "http://garage:3900" }))).toThrow(/https:\/\/ S3_ENDPOINT/);
+    expect(() => validateEnv(hardened({ S3_ENDPOINT: "http://garage:3900" }))).toThrow(
+      /https:\/\/ S3_ENDPOINT/,
+    );
     expect(validateEnv({ ...base }).STORAGE_DRIVER).toBe("memory"); // development default
+  });
+
+  it("never runs a fake or sandbox gateway in production; a real gateway needs its credential and https", () => {
+    expect(validateEnv(hardened()).PAYMENT_PROVIDER).toBe("disabled"); // online payments may be off (wallet only)
+    expect(() => validateEnv(hardened({ PAYMENT_PROVIDER: "fake" }))).toThrow(/PAYMENT_PROVIDER/);
+    expect(() => validateEnv(hardened({ PAYMENT_SANDBOX: "true" }))).toThrow(/PAYMENT_SANDBOX/);
+    expect(() => validateEnv(hardened({ PAYMENT_PROVIDER: "zarinpal" }))).toThrow(/ZARINPAL_MERCHANT_ID/);
+    expect(() => validateEnv(hardened({ PAYMENT_PROVIDER: "idpay" }))).toThrow(/IDPAY_API_KEY/);
+    expect(() =>
+      validateEnv(
+        hardened({
+          PAYMENT_PROVIDER: "zarinpal",
+          ZARINPAL_MERCHANT_ID: "m",
+          ZARINPAL_BASE_URL: "http://payment.zarinpal.com",
+        }),
+      ),
+    ).toThrow(/https:\/\/ ZARINPAL_BASE_URL/);
+    expect(() =>
+      validateEnv(
+        hardened({
+          PAYMENT_PROVIDER: "idpay",
+          IDPAY_API_KEY: "k",
+          IDPAY_BASE_URL: "http://api.idpay.ir/v1.1",
+        }),
+      ),
+    ).toThrow(/https:\/\/ IDPAY_BASE_URL/);
+    expect(validateEnv(hardened({ PAYMENT_PROVIDER: "idpay", IDPAY_API_KEY: "k" })).PAYMENT_PROVIDER).toBe(
+      "idpay",
+    );
+    expect(validateEnv({ ...base }).PAYMENT_PROVIDER).toBe("disabled"); // development default
   });
 
   it("reports every problem at once", () => {

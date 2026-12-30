@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import type { ReviewDto } from "@raderah/shared";
 import { coursePath } from "../lib/courses";
-import { fa } from "../lib/data";
+import { fa, money } from "../lib/data";
 import { useStore } from "../lib/store";
 import { api } from "../lib/api";
 import {
   Avatar, CourseArt, Crumbs, IcArrow, IcBolt, IcCap, IcCheck, IcClock, IcCog,
-  IcHeadset, IcLock, IcShield, IcUsers, MAJOR_ICONS, OpenBadge, Reveal,
+  IcHeadset, IcLock, IcShield, IcUsers, IcWallet, MAJOR_ICONS, OpenBadge, Reveal,
   SectionHead, SoonBadge, Stars,
 } from "../lib/ui";
 import CourseCard from "../components/CourseCard";
@@ -331,6 +331,7 @@ export function CoursePage() {
       if (c.link) window.open(c.link, "_blank", "noopener");
       return;
     }
+    if (c.price > 0) { nav(`/checkout?course=${encodeURIComponent(c.id)}`); return; } // پرداخت (فاز ۵)
     setBusy(true);
     const err = await enroll(c.id);
     setBusy(false);
@@ -579,6 +580,7 @@ export function CoursePage() {
 
                 <ul className="mt-5 space-y-3 border-t border-slate-800 pt-5 text-sm">
                   {[
+                    { l: "هزینهٔ دوره", v: c.price > 0 ? money(c.price) : "رایگان", ic: <IcWallet className="h-4 w-4" /> },
                     { l: "مدت دوره", v: `${fa(c.hours)} ساعت`, ic: <IcClock className="h-4 w-4" /> },
                     { l: "مدرس", v: c.instructor, ic: <IcCap className="h-4 w-4" /> },
                     { l: "ارائه‌دهنده", v: c.provider, ic: <IcShield className="h-4 w-4" /> },
@@ -615,7 +617,7 @@ export function CoursePage() {
                   </div>
                 ) : (
                   <button onClick={onRegister} disabled={busy} className="btn-saff mt-5 w-full justify-center py-3 text-base disabled:cursor-not-allowed disabled:opacity-60">
-                    {busy ? "در حال ثبت…" : "ثبت‌نام در دوره"}
+                    {busy ? "در حال ثبت…" : c.price > 0 ? "پرداخت و ثبت‌نام" : "ثبت‌نام در دوره"}
                     <IcArrow className="h-5 w-5" />
                   </button>
                 )}

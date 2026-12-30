@@ -84,7 +84,7 @@ export class LearningService {
   }
 
   // ---------- enrollment ----------
-  /** Idempotent enrolment; re-activates a cancelled one. Paid courses wait for Phase 5 checkout. */
+  /** Idempotent enrolment; re-activates a cancelled one. Paid courses wait for checkout (Phase 5). */
   async enroll(
     userId: string,
     courseId: string,
@@ -97,11 +97,32 @@ export class LearningService {
         details: { courseId, price: course.price },
       });
     }
+    return this.activateEnrollment(userId, course, by ? "MANUAL" : course.link ? "ROOMIT" : "MANUAL", req, by);
+  }
+
+  /**
+   * Delivery of a paid order (Phase 5): called only after the payment was verified. Idempotent —
+   * an active enrolment is left as it is, a cancelled one is re-activated with source PAYMENT.
+   * A course unpublished after the sale is still delivered: it was paid for.
+   */
+  async enrollFromOrder(userId: string, courseId: string, req: RequestInfo): Promise<EnrollmentDto> {
+    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    if (!course) throw notFound("دوره");
+    return this.activateEnrollment(userId, course, "PAYMENT", req);
+  }
+
+  private async activateEnrollment(
+    userId: string,
+    course: Course,
+    source: EnrollmentSource,
+    req: RequestInfo,
+    by?: PrincipalUser,
+  ): Promise<EnrollmentDto> {
+    const courseId = course.id;
     const existing = await this.prisma.enrollment.findUnique({
       where: { userId_courseId: { userId, courseId } },
     });
     if (existing?.status === "ACTIVE") return this.toEnrollmentDto(existing);
-    const source: EnrollmentSource = by ? "MANUAL" : course.link ? "ROOMIT" : "MANUAL";
     const data = {
       status: "ACTIVE" as const,
       source,

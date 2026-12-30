@@ -47,7 +47,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: boolean }>
 }
 
 function Nav() {
-  const { user, logout, ready } = useStore();
+  const { user, wallet, logout, ready } = useStore();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -96,13 +96,17 @@ function Nav() {
         <div className="hidden items-center gap-2 lg:flex">
           {user ? (
             <>
-              <Link
-                to="/dashboard"
-                className="flex items-center gap-2 rounded-lg border border-slate-700 bg-ink2/80 px-3 py-1.5 text-sm transition hover:border-saff/60"
-              >
-                <IcWallet className="h-4 w-4 text-saff" />
-                <span className="font-bold text-slate-100">{money(user.balance)}</span>
-              </Link>
+              {/* موجودی واقعی کیف پول (فقط حساب دانش‌آموزی) */}
+              {user.role === "user" && (
+                <Link
+                  to="/dashboard"
+                  className="flex items-center gap-2 rounded-lg border border-slate-700 bg-ink2/80 px-3 py-1.5 text-sm transition hover:border-saff/60"
+                  aria-label={`موجودی کیف پول ${wallet ? money(wallet.balanceToman) : "در حال بارگذاری"}`}
+                >
+                  <IcWallet className="h-4 w-4 text-saff" />
+                  <span className="font-bold text-slate-100">{wallet ? money(wallet.balanceToman) : "…"}</span>
+                </Link>
+              )}
               <Link
                 to={user.role === "admin" ? "/admin" : "/dashboard"}
                 className="flex items-center gap-2 rounded-lg bg-slate-800/80 py-1.5 pl-3 pr-1.5 text-sm font-bold text-slate-100 transition hover:bg-slate-700"

@@ -10,6 +10,7 @@ import {
   normalizePhone,
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
+import { WalletService } from "../billing/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, paged, pageMeta } from "../common/index.js";
 import { FieldCipher, FieldCipherError } from "../crypto/index.js";
 import { AppConfigService } from "../config/index.js";
@@ -61,6 +62,7 @@ export class UsersService {
     @Inject(FieldCipher) private readonly cipher: FieldCipher,
     private readonly audit: AuditService,
     private readonly config: AppConfigService,
+    private readonly wallet: WalletService,
   ) {}
 
   private readonly logger = new Logger(UsersService.name);
@@ -101,6 +103,8 @@ export class UsersService {
         metadata: { channel: "otp", role: user.role },
         req,
       });
+      // the welcome bonus (Phase 5) is granted once per account; never blocks sign-up
+      await this.wallet.onStudentCreated(user.id);
       return { user, created: true };
     } catch (e) {
       if (isUniqueViolation(e)) {

@@ -70,10 +70,15 @@ model User {
   sessions      Session[]
   mfaChallenges MfaChallenge[]
   recoveryCodes MfaRecoveryCode[]
-  auditsAsActor AuditLog[]        @relation("AuditActor")
+  auditsAsActor AuditLog[]          @relation("AuditActor")
   enrollments   Enrollment[]
   spotLicences  SpotLicence[]
   reviews       Review[]
+  wallet        Wallet?
+  walletTxns    WalletTransaction[]
+  orders        Order[]
+  payments      Payment[]
+  invoices      Invoice[]
 
   @@index([role])
   @@index([status])
@@ -524,4 +529,171 @@ model Article {
   @@index([status, sortOrder])
   @@index([category])
   @@map("articles")
+}
+
+/**
+ * ───────────── Phase 5: wallet, orders, payments, invoices ─────────────
+ */
+
+/// کیف پول دانش‌آموز (تومان) — موجودی فقط از طریق ردیف‌های دفتر تراکنش تغییر می‌کند
+model Wallet {
+  id           String   @id @default(cuid(1)) @db.VarChar(26)
+  userId       String   @unique @db.VarChar(26)
+  balanceToman Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+enum WalletTxnKind {
+  /// هدیهٔ خوش‌آمدگویی — یک بار برای هر حساب
+  WELCOME_BONUS
+  /// افزایش اعتبار از درگاه
+  TOPUP
+  /// خرید دوره
+  PURCHASE
+  /// بازگشت مبلغ خرید به کیف پول
+  REFUND
+  /// تنظیم دستی کارمند (مثبت یا منفی)
+  ADJUSTMENT
+}
+
+/// دفتر حساب — هر تغییر موجودی یک ردیف؛ ردیف‌ها هیچ‌وقت حذف یا ویرایش نمی‌شوند
+model WalletTransaction {
+  id                String        @id @default(cuid(1)) @db.VarChar(26)
+  walletId          String        @db.VarChar(26)
+  userId            String        @db.VarChar(26)
+  kind              WalletTxnKind
+  /// علامت‌دار: مثبت = اعتبار، منفی = برداشت
+  amountToman       Int
+  balanceAfterToman Int
+  orderId           String?       @db.VarChar(26)
+  paymentId         String?       @db.VarChar(26)
+  description       String        @default("") @db.VarChar(200)
+  /// کارمند ثبت‌کننده (تنظیم دستی)
+  createdBy         String?       @db.VarChar(26)
+  createdAt         DateTime      @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt(sort: Desc)])
+  @@index([userId, kind])
+  @@map("wallet_transactions")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+/// سفارش خرید یک یا چند دوره؛ قیمت‌ها لحظهٔ سفارش ثابت می‌شوند
+model Order {
+  id         String      @id @default(cuid(1)) @db.VarChar(26)
+  userId     String      @db.VarChar(26)
+  status     OrderStatus @default(PENDING)
+  totalToman Int
+  /// [{ courseId, title, priceToman }] — تصویر لحظهٔ خرید
+  items      Json
+  /// WALLET | ZARINPAL | IDPAY
+  paidWith   String?     @db.VarChar(20)
+  paidAt     DateTime?
+  /// سفارش پرداخت‌نشده بعد از این زمان منقضی می‌شود
+  expiresAt  DateTime
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @default(now()) @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments Payment[]
+  invoices Invoice[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+  @@map("orders")
+}
+
+enum PaymentGateway {
+  ZARINPAL
+  IDPAY
+}
+
+enum PaymentPurpose {
+  WALLET_TOPUP
+  ORDER
+}
+
+enum PaymentStatus {
+  /// started, not yet confirmed by the gateway's verify call
+  PENDING
+  /// the gateway confirmed the payment (our verify call succeeded)
+  PAID
+  /// the gateway answered "not paid / failed" or never accepted the request
+  FAILED
+}
+
+/// یک تلاش پرداخت در درگاه؛ فقط پس از تأییدِ سرورِ ما از درگاه PAID می‌شود
+model Payment {
+  id             String         @id @default(cuid(1)) @db.VarChar(26)
+  userId         String         @db.VarChar(26)
+  purpose        PaymentPurpose
+  orderId        String?        @db.VarChar(26)
+  amountToman    Int
+  gateway        PaymentGateway
+  status         PaymentStatus  @default(PENDING)
+  /// مرجع درگاه: authority زرین‌پال یا شناسهٔ آیدی‌پی
+  authority      String?        @unique @db.VarChar(120)
+  /// شمارهٔ سفارشی که به درگاه فرستادیم (برای تطبیق در بازگشت)
+  gatewayOrderId String         @unique @db.VarChar(50)
+  /// شمارهٔ تراکنش درگاه پس از تأیید (ref_id / track_id)
+  reference      String?        @db.VarChar(120)
+  description    String         @default("") @db.VarChar(255)
+  failureReason  String?        @db.VarChar(200)
+  initiatedAt    DateTime       @default(now())
+  paidAt         DateTime?
+  finishedAt     DateTime?
+  verifiedAt     DateTime?
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([userId, initiatedAt(sort: Desc)])
+  @@index([status, initiatedAt])
+  @@map("payments")
+}
+
+enum InvoiceKind {
+  PURCHASE
+  TOPUP
+}
+
+/// صورتحساب — پس از هر پرداخت موفق صادر می‌شود
+model Invoice {
+  id            String      @id @default(cuid(1)) @db.VarChar(26)
+  /// شمارهٔ ترتیبی (۱۰۰۱، ۱۰۰۲، …)
+  no            Int         @unique
+  userId        String      @db.VarChar(26)
+  kind          InvoiceKind
+  amountToman   Int
+  orderId       String?     @db.VarChar(26)
+  paymentId     String?     @db.VarChar(26)
+  buyerName     String      @db.VarChar(80)
+  /// E.164 — با رمز میدانی مهر شده
+  buyerPhoneEnc String?     @db.VarChar(400)
+  /// [{ title, priceToman }] برای خرید
+  items         Json?
+  issuedAt      DateTime    @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, issuedAt(sort: Desc)])
+  @@map("invoices")
 }
