@@ -1,0 +1,16 @@
+node_modules
+dist
+coverage
+playwright-report
+test-results
+package-lock.json
+apps/api/src/generated
+public
+src/content
+*.md
+# approved design sources keep their original formatting
+src
+infra/nginx/templates-tls
+infra/nginx/templates-http
+infra/nginx/nginx.conf
+infra/garage

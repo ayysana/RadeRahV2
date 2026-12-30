@@ -1,4 +1,7 @@
-@import "tailwindcss";
+/* استایل فقط از منابع طراحی (src) ساخته می‌شود؛ فایل‌های دیگر مخزن (API، مستندات و…) در خروجی CSS اثری ندارند
+   تا استایل عیناً با طرح تأییدشده یکی بماند */
+@import "tailwindcss" source(none);
+@source "./";
 
 @theme {
   --color-ink: #0b1826;

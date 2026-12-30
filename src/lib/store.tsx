@@ -1,8 +1,24 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { COURSES, type SpecialCourse } from "./courses";
-import { FILES, type EduFile } from "./learn";
-import { ARTICLES, type Article } from "./articles";
-import { jDate, money, uid } from "./data";
+import type {
+  ArticleDto,
+  ArticleUpsertInput,
+  EnrollmentDto,
+  FileCreateExternalInput,
+  FileDto,
+  FileUploadQuery,
+  PrincipalDto,
+  ReviewDto,
+  ReviewUpsertInput,
+} from "@raderah/shared";
+import type { Cat, Major, SpecialCourse } from "./courses";
+import type { EduFile } from "./learn";
+import type { Article } from "./articles";
+import { money, uid } from "./data";
+import { ApiError, api, envelope, uploadRaw } from "./api";
+import { isStaff, useAuth } from "./auth";
+import { useCatalog, toSpecialCourse, type CatalogStatus } from "./catalog";
+import type { OrderDto, PaymentConfigDto, PaymentInitiatedDto, WalletDto } from "@raderah/shared";
+import { articleInputFor, toArticle, toEduFile } from "./library";
 
 /* ================= تایپ‌ها ================= */
 export interface WalletTx {
@@ -11,148 +27,50 @@ export interface WalletTx {
   title: string;
   amount: number; /* مثبت = شارژ، منفی = خرید */
 }
+/* رکورد محلی هر حساب (نام/ایمیل برای همگام‌سازی محلی). هویت، ثبت‌نام‌ها، نظرات و کیف پول
+   همیشه از سرور می‌آیند؛ هیچ عدد مالی در مرورگر ذخیره نمی‌شود. */
 export interface User {
   id: string;
   name: string;
   email: string;
-  pass: string;
+  phone: string | null;
   role: "user" | "admin";
-  balance: number;
   blocked?: boolean;
-  enrolled: string[]; /* courseId[] */
-  history: WalletTx[];
+  enrolled: string[]; /* courseId[] — ثبت‌نام‌های فعّال از سرور */
   joined: number;
 }
-export interface Review {
-  id: string;
-  targetId: string; /* courseId */
-  userId: string;
-  userName: string;
-  rating: number;
-  comment: string;
-  date: number;
-  approved: boolean;
+export interface LibraryFile extends EduFile {
+  visibility?: "PUBLIC" | "RESTRICTED";
+  courseId?: string;
 }
-export interface ContactMsg {
-  id: string;
-  name: string;
-  email: string;
-  subject: string;
-  body: string;
-  date: number;
+export interface UploadBody {
+  data: ArrayBuffer;
+  contentType: string;
+  fileName: string;
 }
 interface State {
   users: User[];
-  currentId: string | null;
-  courses: SpecialCourse[];
-  files: EduFile[];
+  /* فایل‌ها و مقالات از سرور می‌آیند (GET /files, GET /articles) */
+  files: LibraryFile[];
   articles: Article[];
-  reviews: Review[];
-  messages: ContactMsg[];
-  /* شناسهٔ مواردی که مدیریت ساخته یا ویرایش کرده — نسخهٔ مدیریت بر نسخهٔ مرجعِ کد مقدم است */
-  editedIds: ContentFlags;
-  /* شناسهٔ موارد مرجعی که مدیریت حذف کرده — حذف آن‌ها پس از بارگذاری مجدد هم پایدار می‌ماند */
-  hidden: ContentFlags;
 }
 
-/* ================= ادغام دادهٔ مرجع و دادهٔ ذخیره‌شده ================= */
-interface ContentFlags { courses: string[]; files: string[]; articles: string[] }
-const noFlags = (): ContentFlags => ({ courses: [], files: [], articles: [] });
-
-/* دادهٔ مرجع (کد) پایه است؛ به‌روزرسانی‌های بعدی کد — مثل افزودن لینک رومیت —
-   همیشه به کاربران قدیمی هم می‌رسد. تنها استثناها:
-   - مورد «ویرایش‌شده/ساخته‌شدهٔ مدیریت» نسخهٔ ذخیره‌شده را جایگزین می‌کند؛
-   - مورد مرجعی که مدیریت حذف کرده (tombstone) نمایش داده نمی‌شود. */
-const mergeContent = <T extends { id: string }>(
-  fresh: T[],
-  saved: T[] | undefined,
-  edited: string[],
-  hidden: string[],
-): T[] => {
-  const editedSet = new Set(edited);
-  const hiddenSet = new Set(hidden);
-  const freshIds = new Set(fresh.map((x) => x.id));
-  /* مواردی که مدیریت از صفر ساخته و در کد مرجع وجود ندارند */
-  const adminMade = (Array.isArray(saved) ? saved : []).filter(
-    (x) => !freshIds.has(x.id) && !hiddenSet.has(x.id),
-  );
-  const base = fresh
-    .filter((x) => !hiddenSet.has(x.id))
-    .map((x) => {
-      const s = saved?.find((y) => y.id === x.id);
-      return s && editedSet.has(x.id) ? s : x;
-    });
-  return [...adminMade, ...base];
-};
-
 /* ================= بذر داده ================= */
-const NOW = Date.now();
-const seedUsers: User[] = [
-  {
-    id: "u-admin", name: "مدیر رَدِ راه", email: "admin@raderah.ir", pass: "admin123", role: "admin",
-    balance: 0, enrolled: [], history: [], joined: NOW - 400 * 864e5,
-  },
-  {
-    id: "u-demo", name: "نگار موسوی", email: "demo@raderah.ir", pass: "demo1234", role: "user",
-    balance: 100_000, enrolled: [], history: [
-      { id: uid(), date: NOW - 20 * 864e5, title: "شارژ کیف پول", amount: 100_000 },
-      { id: uid(), date: NOW - 9 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 },
-    ],
-    joined: NOW - 60 * 864e5,
-  },
-  {
-    id: "u-3", name: "امیرحسین تهرانی", email: "amir@sample.ir", pass: "123456", role: "user",
-    balance: 50_000, enrolled: [], history: [{ id: uid(), date: NOW - 30 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 }],
-    joined: NOW - 90 * 864e5,
-  },
-  {
-    id: "u-4", name: "هانیه رضایی", email: "hanieh@sample.ir", pass: "123456", role: "user",
-    balance: 50_000, enrolled: [], history: [{ id: uid(), date: NOW - 12 * 864e5, title: "هدیهٔ خوش‌آمدگویی", amount: 50_000 }],
-    joined: NOW - 120 * 864e5,
-  },
-];
 
-const seedMessages: ContactMsg[] = [
-  { id: uid(), name: "رضا قاسمی", email: "reza@gmail.com", subject: "سؤال دربارهٔ دوره‌های خودرو", body: "سلام، دورهٔ سیستم پیشران خودرو روی چه ساعتی از روز برگزار می‌شود؟", date: NOW - 1 * 864e5 },
-  { id: uid(), name: "مینا اسکندری", email: "mina@yahoo.com", subject: "همکاری آموزشی", body: "سلام، مدرس مهندسی برق هستم؛ برای ارائهٔ دوره از چه مسیری همکاری کنیم؟", date: NOW - 3 * 864e5 },
-];
+/* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند */
+const LEGACY_DEMO_IDS = new Set(["u-admin", "u-demo", "u-3", "u-4"]);
 
-const seedState = (): State => ({
-  users: seedUsers,
-  currentId: null,
-  courses: COURSES,
-  files: FILES,
-  articles: ARTICLES,
-  reviews: [],
-  messages: seedMessages,
-  editedIds: noFlags(),
-  hidden: noFlags(),
-});
+const seedState = (): State => ({ users: [], files: [], articles: [] });
 
 const LS_KEY = "raderah:v2";
-
+/* فقط کیف پول/تاریخچهٔ حساب‌های واقعیِ همین مرورگر در localStorage می‌ماند (تا فاز ۵) */
 const load = (): State => {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
       const s = JSON.parse(raw) as Partial<State>;
-      /* سازگاری با دادهٔ ذخیره‌شدهٔ نسخه‌های قبلی: آرایه‌های پرچم نبودند */
-      const edited = s.editedIds ?? noFlags();
-      const hidden = s.hidden ?? noFlags();
-      if (Array.isArray(s.users) && s.users.length) {
-        const fresh = seedState();
-        return {
-          ...s,
-          users: s.users,
-          courses: mergeContent(fresh.courses, s.courses, edited.courses, hidden.courses),
-          files: mergeContent(fresh.files, s.files, edited.files, hidden.files),
-          articles: mergeContent(fresh.articles, s.articles, edited.articles, hidden.articles),
-          reviews: Array.isArray(s.reviews) ? s.reviews : [],
-          messages: Array.isArray(s.messages) ? s.messages : [],
-          editedIds: edited,
-          hidden,
-        } as State;
-      }
+      // records written by earlier builds (names, e-mails, phones) are discarded on first load
+      return { users: [], files: [], articles: [] } as State;
     }
   } catch {
     /* داده خراب — بذر دوباره */
@@ -163,50 +81,135 @@ const load = (): State => {
 /* ================= توست ================= */
 export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
 
+/* ================= مشتق‌سازی کاربر از هویت واقعی ================= */
+export const deriveUser = (principal: PrincipalDto | null, record: User | undefined, enrolled: string[] = record?.enrolled ?? []): User | null => {
+  if (!principal) return null;
+  const base: User = record ?? { id: principal.id, name: principal.fullName, email: principal.email ?? "", phone: principal.phone, role: isStaff(principal) ? "admin" : "user", enrolled: [], joined: Date.now() };
+  return {
+    ...base,
+    id: principal.id,
+    name: principal.fullName,
+    email: principal.email ?? "",
+    phone: principal.phone,
+    role: isStaff(principal) ? "admin" : "user",
+    blocked: principal.status === "SUSPENDED",
+    enrolled,
+  };
+};
+
 /* ================= کانتکست ================= */
 interface Ctx {
   state: State;
+  /* کاتالوگ زنده از سرور */
+  majors: Major[];
+  courses: SpecialCourse[];
+  catalogStatus: CatalogStatus;
+  catalogError: string | null;
+  refreshCatalog: () => Promise<CatalogStatus>;
+  getMajor: (id: string | undefined) => Major | undefined;
+  getCat: (major: Major | undefined, catId: string | undefined) => Cat | undefined;
+  coursesOfMajor: (majorId: string) => SpecialCourse[];
+  coursesOfCat: (majorId: string, catId: string) => SpecialCourse[];
+  totalCats: () => number;
   user: User | null;
+  /* تا بارگذاری نشست اولیه تمام نشود، صفحات محافظت‌شده تصمیم نمی‌گیرند */
+  ready: boolean;
   toasts: Toast[];
   toast: (msg: string, kind?: Toast["kind"]) => void;
-  login: (email: string, pass: string) => string | null;
-  signup: (name: string, email: string, pass: string) => string | null;
   logout: () => void;
-  setProfile: (name: string, email: string) => void;
-  addFunds: (amount: number) => void;
-  /* ثبت‌نام در دورهٔ فعال — ثبت‌نام نهایی از طریق پلتفرم رومیت انجام می‌شود */
-  enroll: (courseId: string) => boolean;
-  addReview: (targetId: string, rating: number, comment: string) => void;
-  delReview: (id: string) => void;
-  approveReview: (id: string, on: boolean) => void;
-  setBalance: (userId: string, amount: number) => void;
-  toggleBlock: (userId: string) => void;
-  saveCourse: (c: SpecialCourse) => void;
-  delCourse: (id: string) => void;
-  saveFile: (f: EduFile) => void;
-  delFile: (id: string) => void;
-  saveArticle: (a: Article) => void;
-  delArticle: (id: string) => void;
-  sendMsg: (m: Omit<ContactMsg, "id" | "date">) => void;
+  setProfile: (name: string, email: string) => Promise<void>;
+  /* ثبت‌نام و پیشرفت */
+  myEnrollments: EnrollmentDto[];
+  myEnrollmentsStatus: "idle" | "loading" | "ready";
+  refreshEnrollments: () => Promise<void>;
+  enroll: (courseId: string) => Promise<string | null>;
+  cancelEnrollment: (courseId: string) => Promise<string | null>;
+  /* نظرات */
+  myReviews: ReviewDto[];
+  refreshReviews: () => Promise<void>;
+  addReview: (courseId: string, rating: number, comment: string) => Promise<string | null>;
+  /** حذف نظر خود کاربر دربارهٔ یک دوره (نشانیِ سرور با شناسهٔ دوره کار می‌کند) */
+  delReview: (courseId: string) => Promise<string | null>;
+  /** کارمند: تأیید یا رد نظر با دلیل */
+  moderateReview: (id: string, status: "APPROVED" | "REJECTED", reason?: string) => Promise<string | null>;
+  /* کیف پول و پرداخت (فاز ۵ — همه از سرور) */
+  wallet: WalletDto | null;
+  /** تنظیمات عمومی درگاه (null = هنوز بارگذاری نشده) */
+  paymentConfig: PaymentConfigDto | null;
+  refreshWallet: () => Promise<void>;
+  /** شارژ از درگاه: موفق یعنی مرورگر به صفحهٔ درگاه فرستاده می‌شود؛ وگرنه متن خطا */
+  topup: (amountToman: number) => Promise<string | null>;
+  createOrder: (courseIds: string[]) => Promise<{ order: OrderDto; reused: boolean } | string>;
+  payWithWallet: (orderId: string) => Promise<OrderDto | string>;
+  /* اعلان‌ها (فاز ۷): شمار خوانده‌نشده‌ها برای زنگ هدر؛ فقط حساب دانش‌آموزی */
+  unread: number;
+  refreshUnread: () => Promise<void>;
+  /* کتابخانهٔ فایل‌ها و مقالات (سرور) */
+  libraryStatus: "idle" | "loading" | "ready" | "error";
+  libraryError: string | null;
+  refreshLibrary: () => Promise<void>;
+  saveFile: (f: LibraryFile, upload?: UploadBody) => Promise<string | null>;
+  delFile: (id: string) => Promise<string | null>;
+  saveArticle: (a: Article, extra?: Partial<ArticleUpsertInput>) => Promise<string | null>;
+  delArticle: (id: string) => Promise<string | null>;
   resetDemo: () => void;
 }
 
 const StoreCtx = createContext<Ctx | null>(null);
 
+const errText = (e: unknown, fallback = "درخواست انجام نشد؛ دوباره تلاش کن.") => {
+  const err = e as ApiError;
+  return Object.values(err?.fieldErrors ?? {})[0] ?? err?.message ?? fallback;
+};
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(load);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const auth = useAuth();
+  const catalog = useCatalog();
+  const principal = auth.status === "authenticated" ? auth.user : null;
+  const [myEnrollments, setMyEnrollments] = useState<EnrollmentDto[]>([]);
+  const [myEnrollmentsStatus, setMyEnrollmentsStatus] = useState<"idle" | "loading" | "ready">("idle");
+  const [myReviews, setMyReviews] = useState<ReviewDto[]>([]);
+  const [wallet, setWallet] = useState<WalletDto | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfigDto | null>(null);
+  const [unread, setUnread] = useState(0);
 
+  /* ذخیرهٔ محلی: هیچ دادهٔ شخصی (نام/ایمیل/تلفن) در localStorage نمی‌ماند — هویت همیشه از /auth/me می‌آید */
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(state));
+      localStorage.setItem(LS_KEY, JSON.stringify({ ...state, users: [] }));
     } catch { /* حافظه پر */ }
   }, [state]);
 
-  const user = useMemo(
-    () => state.users.find((u) => u.id === state.currentId) ?? null,
-    [state.users, state.currentId],
-  );
+  /* با هر تغییر هویت: رکورد محلی حساب واقعی ساخته/همگام می‌شود (نام و ایمیل از سرور) */
+  useEffect(() => {
+    if (!principal) return;
+    setState((s) => {
+      const existing = s.users.find((u) => u.id === principal.id);
+      if (existing && existing.name === principal.fullName && existing.email === (principal.email ?? "") && existing.phone === principal.phone && existing.role === (isStaff(principal) ? "admin" : "user")) return s;
+      return { ...s, users: [deriveUser(principal, existing)!, ...s.users.filter((u) => u.id !== principal.id)] };
+    });
+  }, [principal]);
+
+  const refreshEnrollments = async () => {
+    if (!principal) { setMyEnrollments([]); return; }
+    setMyEnrollmentsStatus("loading");
+    try {
+      setMyEnrollments(await api<EnrollmentDto[]>("me/enrollments"));
+    } catch { /* offline → keep last */ }
+    setMyEnrollmentsStatus("ready");
+  };
+
+  const refreshReviews = async () => {
+    if (!principal) { setMyReviews([]); return; }
+    try { setMyReviews(await api<ReviewDto[]>("me/reviews")); } catch { /* offline */ }
+  };
+
+
+  const record = useMemo(() => (principal ? state.users.find((u) => u.id === principal.id) : undefined), [state.users, principal]);
+  const enrolledIds = useMemo(() => myEnrollments.filter((e) => e.status === "ACTIVE" || e.status === "COMPLETED").map((e) => e.courseId), [myEnrollments]);
+  const user = useMemo(() => deriveUser(principal, record, enrolledIds), [principal, record, enrolledIds]);
 
   const toast = (msg: string, kind: Toast["kind"] = "ok") => {
     const id = uid();
@@ -217,204 +220,264 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const patchUser = (id: string, fn: (u: User) => User) =>
     setState((s) => ({ ...s, users: s.users.map((u) => (u.id === id ? fn(u) : u)) }));
 
+  /* کتابخانه: فایل‌ها و مقالات از سرور */
+  const [libraryStatus, setLibraryStatus] = useState<Ctx["libraryStatus"]>("idle");
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const refreshLibrary = async () => {
+    setLibraryStatus("loading");
+    try {
+      const [files, articles] = await Promise.all([
+        api<FileDto[]>("files?page=1&pageSize=100"),
+        api<ArticleDto[]>("articles?page=1&pageSize=100"),
+      ]);
+      setState((s) => ({
+        ...s,
+        files: (Array.isArray(files) ? files : []).map(toEduFile),
+        articles: (Array.isArray(articles) ? articles : []).map(toArticle),
+      }));
+      setLibraryStatus("ready");
+      setLibraryError(null);
+    } catch (e) {
+      setLibraryStatus("error");
+      setLibraryError((e as ApiError).message ?? "بارگذاری فایل‌ها و مقالات ممکن نشد.");
+    }
+  };
+  // reloaded when a staff session starts (staff see drafts too)
+  useEffect(() => {
+    void refreshLibrary();
+  }, [principal?.id]);
+
+  /* کیف پول: موجودی و دفتر تراکنش‌ها فقط از سرور */
+  const refreshWallet = async () => {
+    if (!principal || isStaff(principal)) { setWallet(null); return; }
+    try {
+      setWallet(await api<WalletDto>("me/wallet"));
+    } catch { /* آفلاین: آخرین موجودی می‌ماند */ }
+  };
+
+  /* زنگ هدر: شمار اعلان‌های خوانده‌نشده (نمی‌تواند پنجره را ببندد) */
+  const refreshUnread = async () => {
+    if (!principal || isStaff(principal)) { setUnread(0); return; }
+    try {
+      setUnread((await api<{ unread: number }>("me/notifications/unread-count")).unread);
+    } catch { /* آفلاین: آخرین شمار می‌ماند */ }
+  };
+
+  const topup = async (amountToman: number) => {
+    try {
+      const res = await api<PaymentInitiatedDto>("payments", { method: "POST", body: { purpose: "WALLET_TOPUP", amountToman } });
+      if (!res.payUrl) return "درگاه پیوند پرداخت نداد؛ دوباره تلاش کن.";
+      window.location.assign(res.payUrl); // ادامهٔ پرداخت در صفحهٔ درگاه
+      return null;
+    } catch (e) {
+      return errText(e, "اتصال به درگاه ممکن نشد.");
+    }
+  };
+
+  const createOrder = async (courseIds: string[]) => {
+    try {
+      // the order is `data`; `reused` travels in `meta`
+      const res = await envelope<OrderDto>("me/orders", { method: "POST", body: { courseIds } });
+      return { order: res.data, reused: (res.meta as { reused?: unknown } | undefined)?.reused === true };
+    } catch (e) {
+      return errText(e, "ساخت سفارش ممکن نشد.");
+    }
+  };
+
+  const payWithWallet = async (orderId: string) => {
+    try {
+      const order = await api<OrderDto>(`me/orders/${orderId}/pay`, { method: "POST", body: {} });
+      await refreshWallet();
+      await refreshEnrollments();
+      return order;
+    } catch (e) {
+      return errText(e, "پرداخت با کیف پول ممکن نشد.");
+    }
+  };
+
+  /* با ورود/خروج حساب، ثبت‌نام‌ها و نظرات از سرور خوانده می‌شوند */
+  useEffect(() => {
+    void refreshEnrollments();
+    void refreshReviews();
+    void refreshWallet();
+    void refreshUnread();
+    // public payment settings (which gateway, if any, is active here)
+    api<PaymentConfigDto>("payments/config").then(setPaymentConfig).catch(() => setPaymentConfig(null));
+  }, [principal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const value: Ctx = {
-    state, user, toasts, toast,
+    state,
+    user,
+    ready: auth.status !== "loading",
+    toasts,
+    toast,
 
-    login: (email, pass) => {
-      const u = state.users.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
-      if (!u) return "کاربری با این ایمیل پیدا نشد.";
-      if (u.pass !== pass) return "رمز عبور اشتباه است.";
-      if (u.blocked) return "این حساب توسط مدیریت مسدود شده است.";
-      setState((s) => ({ ...s, currentId: u.id }));
-      toast(`خوش آمدی، ${u.name} 👋`);
-      return null;
-    },
+    majors: catalog.majors,
+    courses: catalog.courses,
+    catalogStatus: catalog.status,
+    catalogError: catalog.error,
+    refreshCatalog: catalog.refresh,
+    getMajor: catalog.getMajor,
+    getCat: catalog.getCat,
+    coursesOfMajor: catalog.coursesOfMajor,
+    coursesOfCat: catalog.coursesOfCat,
+    totalCats: catalog.totalCats,
 
-    signup: (name, email, pass) => {
-      if (state.users.some((x) => x.email.toLowerCase() === email.trim().toLowerCase()))
-        return "این ایمیل قبلاً ثبت شده؛ وارد شو.";
-      const nu: User = {
-        id: uid(), name: name.trim(), email: email.trim().toLowerCase(), pass,
-        role: "user", balance: 50_000, enrolled: [], history: [], joined: Date.now(),
-      };
-      nu.history = [{ id: uid(), date: Date.now(), title: "هدیهٔ خوش‌آمدگویی رَدِ راه", amount: 50_000 }];
-      setState((s) => ({ ...s, users: [...s.users, nu], currentId: nu.id }));
-      toast("حساب ساخته شد! ۵۰ هزار تومان هدیهٔ خوش‌آمدگویی گرفتی 🎁");
-      return null;
-    },
+    myEnrollments,
+    myEnrollmentsStatus,
+    refreshEnrollments,
+
+    myReviews,
+    refreshReviews,
+
+    libraryStatus,
+    libraryError,
+    refreshLibrary,
 
     logout: () => {
-      setState((s) => ({ ...s, currentId: null }));
+      void auth.logout();
+      setState((s) => ({ ...s, users: [] })); // the previous user's record does not outlive the session
       toast("از حساب خارج شدی.", "info");
     },
 
-    setProfile: (name, email) => {
-      if (user) patchUser(user.id, (u) => ({ ...u, name, email }));
-      toast("پروفایل به‌روزرسانی شد.");
+    setProfile: async (name, email) => {
+      try {
+        await auth.updateProfile({ fullName: name, email: email || undefined });
+        toast("پروفایل به‌روزرسانی شد.");
+      } catch (e) {
+        toast(errText(e, "ذخیرهٔ پروفایل ممکن نشد."), "err");
+      }
     },
 
-    addFunds: (amount) => {
-      if (!user) return;
-      patchUser(user.id, (u) => ({
-        ...u,
-        balance: u.balance + amount,
-        history: [{ id: uid(), date: Date.now(), title: "شارژ کیف پول", amount }, ...u.history],
-      }));
-      toast(`${money(amount)} به کیف پولت اضافه شد.`);
+    enroll: async (courseId) => {
+      try {
+        await api<EnrollmentDto>(`courses/${courseId}/enroll`, { method: "POST", body: {} });
+        await refreshEnrollments();
+        return null;
+      } catch (e) {
+        return errText(e, "ثبت‌نام ممکن نشد.");
+      }
     },
 
-    enroll: (courseId) => {
-      if (!user) return false;
-      if (user.enrolled.includes(courseId)) return false;
-      patchUser(user.id, (u) => ({ ...u, enrolled: [...u.enrolled, courseId] }));
-      return true;
+    cancelEnrollment: async (courseId) => {
+      try {
+        await api(`me/enrollments/${courseId}`, { method: "DELETE" });
+        await refreshEnrollments();
+        toast("ثبت‌نامت لغو شد.", "info");
+        return null;
+      } catch (e) {
+        return errText(e, "لغو ثبت‌نام ممکن نشد.");
+      }
     },
 
-    addReview: (targetId, rating, comment) => {
-      if (!user) return;
-      setState((s) => ({
-        ...s,
-        reviews: [
-          { id: uid(), targetId, userId: user.id, userName: user.name, rating, comment, date: Date.now(), approved: false },
-          ...s.reviews,
-        ],
-      }));
-      toast("نظرت ثبت شد و پس از تأیید مدیریت نمایش داده می‌شود. 🙏");
+    addReview: async (courseId, rating, comment) => {
+      try {
+        await api<ReviewDto>(`courses/${courseId}/reviews`, { method: "POST", body: { rating, comment } satisfies ReviewUpsertInput });
+        await refreshReviews();
+        return null;
+      } catch (e) {
+        return errText(e, "ثبت نظر ممکن نشد.");
+      }
     },
 
-    delReview: (id) => setState((s) => ({ ...s, reviews: s.reviews.filter((r) => r.id !== id) })),
-    approveReview: (id, on) =>
-      setState((s) => ({ ...s, reviews: s.reviews.map((r) => (r.id === id ? { ...r, approved: on } : r)) })),
-
-    setBalance: (userId, amount) => {
-      patchUser(userId, (u) => ({
-        ...u,
-        balance: u.balance + amount,
-        history: [{ id: uid(), date: Date.now(), title: "تنظیم موجودی توسط مدیریت", amount }, ...u.history],
-      }));
-      toast("موجودی کاربر به‌روزرسانی شد.");
+    delReview: async (courseId) => {
+      try {
+        await api(`me/reviews/${courseId}`, { method: "DELETE" });
+        await refreshReviews();
+        return null;
+      } catch (e) {
+        return errText(e, "حذف نظر ممکن نشد.");
+      }
     },
 
-    toggleBlock: (userId) => {
-      const u = state.users.find((x) => x.id === userId);
-      patchUser(userId, (x) => ({ ...x, blocked: !x.blocked }));
-      toast(u?.blocked ? "حساب کاربر آزاد شد." : "حساب کاربر مسدود شد.", "info");
+    moderateReview: async (id, status, reason) => {
+      try {
+        await api<ReviewDto>(`admin/reviews/${id}`, { method: "PATCH", body: { status, reason } });
+        return null;
+      } catch (e) {
+        return errText(e, "ثبت تصمیم ممکن نشد.");
+      }
     },
 
-    saveCourse: (c) => {
-      setState((s) => {
-        const exists = s.courses.some((x) => x.id === c.id);
-        const courses = exists ? s.courses.map((x) => (x.id === c.id ? c : x)) : [c, ...s.courses];
-        return {
-          ...s,
-          courses,
-          /* ویرایش مدیریت بر نسخهٔ مرجع مقدم می‌ماند */
-          editedIds: {
-            ...s.editedIds,
-            courses: s.editedIds.courses.includes(c.id) ? s.editedIds.courses : [...s.editedIds.courses, c.id],
-          },
-          /* ذخیرهٔ دوبارهٔ دورهٔ حذف‌شده، آن را برمی‌گرداند */
-          hidden: { ...s.hidden, courses: s.hidden.courses.filter((id) => id !== c.id) },
-        };
-      });
-      toast("دوره ذخیره شد.");
-    },
-    delCourse: (id) => {
-      setState((s) => ({
-        ...s,
-        courses: s.courses.filter((c) => c.id !== id),
-        editedIds: { ...s.editedIds, courses: s.editedIds.courses.filter((x) => x !== id) },
-        /* حذف با tombstone پایدار می‌ماند؛ حتی برای دوره‌های مرجع کد */
-        hidden: {
-          ...s.hidden,
-          courses: s.hidden.courses.includes(id) ? s.hidden.courses : [...s.hidden.courses, id],
-        },
-      }));
-      toast("دوره حذف شد.", "info");
+    wallet,
+    paymentConfig,
+    refreshWallet,
+    unread,
+    refreshUnread,
+    topup,
+    createOrder,
+    payWithWallet,
+    saveFile: async (f, upload) => {
+      try {
+        const exists = state.files.some((x) => x.id === f.id);
+        if (upload) {
+          const q = new URLSearchParams({ fileName: upload.fileName, title: f.title, description: f.desc, category: f.category, format: f.format, ...(f.visibility ? { visibility: f.visibility } : {}), ...(f.courseId ? { courseId: f.courseId } : {}) }).toString();
+          await uploadRaw(`files/upload?${q}`, upload.data, upload.contentType);
+          toast("فایل ذخیره شد.");
+        } else if (exists) {
+          await api(`files/${f.id}`, { method: "PATCH", body: { title: f.title, description: f.desc, category: f.category, format: f.format, visibility: f.visibility, courseId: f.courseId } satisfies Partial<FileCreateExternalInput> });
+          toast("فایل ذخیره شد.");
+        } else {
+          await api<FileDto>("files", { method: "POST", body: { title: f.title, description: f.desc, category: f.category, format: f.format, externalUrl: f.url, visibility: f.visibility, courseId: f.courseId } satisfies Partial<FileCreateExternalInput> });
+          toast("فایل ذخیره شد.");
+        }
+        await refreshLibrary();
+        return null;
+      } catch (e) {
+        return errText(e, "ذخیرهٔ فایل ممکن نشد.");
+      }
     },
 
-    saveFile: (f) => {
-      setState((s) => {
-        const exists = s.files.some((x) => x.id === f.id);
-        const files = exists ? s.files.map((x) => (x.id === f.id ? f : x)) : [f, ...s.files];
-        return {
-          ...s,
-          files,
-          editedIds: {
-            ...s.editedIds,
-            files: s.editedIds.files.includes(f.id) ? s.editedIds.files : [...s.editedIds.files, f.id],
-          },
-          hidden: { ...s.hidden, files: s.hidden.files.filter((id) => id !== f.id) },
-        };
-      });
-      toast("فایل ذخیره شد.");
-    },
-    delFile: (id) => {
-      setState((s) => ({
-        ...s,
-        files: s.files.filter((f) => f.id !== id),
-        editedIds: { ...s.editedIds, files: s.editedIds.files.filter((x) => x !== id) },
-        hidden: {
-          ...s.hidden,
-          files: s.hidden.files.includes(id) ? s.hidden.files : [...s.hidden.files, id],
-        },
-      }));
-      toast("فایل حذف شد.", "info");
+    delFile: async (id) => {
+      try {
+        await api(`files/${id}`, { method: "DELETE" });
+        await refreshLibrary();
+        toast("فایل حذف شد.", "info");
+        return null;
+      } catch (e) {
+        return errText(e, "حذف فایل ممکن نشد.");
+      }
     },
 
-    saveArticle: (a) => {
-      setState((s) => {
-        const exists = s.articles.some((x) => x.id === a.id);
-        const articles = exists ? s.articles.map((x) => (x.id === a.id ? a : x)) : [a, ...s.articles];
-        return {
-          ...s,
-          articles,
-          editedIds: {
-            ...s.editedIds,
-            articles: s.editedIds.articles.includes(a.id) ? s.editedIds.articles : [...s.editedIds.articles, a.id],
-          },
-          hidden: { ...s.hidden, articles: s.hidden.articles.filter((id) => id !== a.id) },
-        };
-      });
-      toast("مقاله ذخیره شد.");
-    },
-    delArticle: (id) => {
-      setState((s) => ({
-        ...s,
-        articles: s.articles.filter((a) => a.id !== id),
-        editedIds: { ...s.editedIds, articles: s.editedIds.articles.filter((x) => x !== id) },
-        hidden: {
-          ...s.hidden,
-          articles: s.hidden.articles.includes(id) ? s.hidden.articles : [...s.hidden.articles, id],
-        },
-      }));
-      toast("مقاله حذف شد.", "info");
+    saveArticle: async (a, extra) => {
+      try {
+        const exists = state.articles.some((x) => x.id === a.id);
+        await api<ArticleDto>(`articles${exists ? `/${a.id}` : ""}`, { method: exists ? "PATCH" : "POST", body: articleInputFor(a, extra) });
+        await refreshLibrary();
+        toast("مقاله ذخیره شد.");
+        return null;
+      } catch (e) {
+        return errText(e, "ذخیرهٔ مقاله ممکن نشد.");
+      }
     },
 
-    sendMsg: (m) => {
-      setState((s) => ({ ...s, messages: [{ ...m, id: uid(), date: Date.now() }, ...s.messages] }));
-      toast("پیامت رسید! تیم پشتیبانی به‌زودی جواب می‌ده. 📨");
+    delArticle: async (id) => {
+      try {
+        await api(`articles/${id}`, { method: "DELETE" });
+        await refreshLibrary();
+        toast("مقاله حذف شد.", "info");
+        return null;
+      } catch (e) {
+        return errText(e, "حذف مقاله ممکن نشد.");
+      }
     },
 
     resetDemo: () => {
       localStorage.removeItem(LS_KEY);
       setState(seedState());
-      toast("داده‌های دمو بازنشانی شد.", "info");
+      void refreshLibrary();
+      toast("داده‌های محلی بازنشانی شد.", "info");
     },
   };
 
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
 
+/* برای آزمون‌ها: پاک‌سازی رکوردهای نمایشی قدیمی */
+export const isLegacyDemoId = (id: string): boolean => LEGACY_DEMO_IDS.has(id);
+
 export function useStore(): Ctx {
   const ctx = useContext(StoreCtx);
   if (!ctx) throw new Error("useStore خارج از StoreProvider");
   return ctx;
 }
-
-/* ================= ابزارهای مشتق‌شده ================= */
-export const avgRating = (reviews: Review[], targetId: string): { avg: number; count: number } => {
-  const rs = reviews.filter((r) => r.targetId === targetId && r.approved);
-  if (!rs.length) return { avg: 0, count: 0 };
-  return { avg: rs.reduce((s, r) => s + r.rating, 0) / rs.length, count: rs.length };
-};

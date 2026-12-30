@@ -1,0 +1,198 @@
+# RadeRah — production stack (scripts/deploy.sh wraps this; never run `down -v`).
+#   data services: internal network only, no published ports
+#   api/web: egress network (external providers, public 80/443 via nginx)
+name: raderah
+
+services:
+  postgres:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_INITDB_ARGS: "--data-checksums --encoding=UTF8 --locale=C.UTF-8"
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=200",
+        "-c",
+        "shared_buffers=512MB",
+        "-c",
+        "effective_cache_size=1536MB",
+        "-c",
+        "log_min_duration_statement=1000",
+        "-c",
+        "wal_level=replica",
+      ]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    stop_grace_period: 1m
+    networks: [backend]
+    logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+  redis:
+    image: redis:7.4.12
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    read_only: false
+    networks: [backend]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?}
+      GARAGE_DEFAULT_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?}
+      GARAGE_DEFAULT_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?}
+      GARAGE_DEFAULT_BUCKET: ${S3_BUCKET:?}
+    volumes:
+      - ./runtime/garage.toml:/etc/garage.toml:ro # rendered from garage/garage.prod.toml by scripts/deploy.sh
+      - garage-data:/var/lib/garage
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    networks: [backend]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      target: tools
+    env_file: [./.env.prod]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+    command: ["node", "../../node_modules/prisma/build/index.js", "migrate", "deploy"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    networks: [backend]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "2" } }
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      target: runtime
+    env_file: [./.env.prod]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      APP_VERSION: ${GIT_SHA:-unknown} # deployed revision, reported by /health (deploy.sh exports GIT_SHA)
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      garage: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs: ["/tmp:size=64m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1500M }
+        reservations: { memory: 256M }
+    networks: [backend, egress]
+    logging: { driver: json-file, options: { max-size: "100m", max-file: "10" } }
+
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-unknown}" }
+    environment:
+      RR_SERVER_NAME: ${RR_SERVER_NAME:?}
+      RR_TLS_ENABLED: ${RR_TLS_ENABLED:?}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./certbot/conf:/etc/nginx/certs:ro
+      - ./certbot/www:/var/www/certbot:ro
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # nginx starts as root to bind 443 and write its config, then drops to the nginx user: it needs
+    # only these capabilities and may never gain new privileges
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+    # backend: nginx proxies presigned download links to the object store (files.<domain> → garage:3900)
+    networks: [backend, egress]
+    logging: { driver: json-file, options: { max-size: "50m", max-file: "10" } }
+
+  # certificate issuance/renewal (run on demand; set CERTBOT_EMAIL in infra/.env.prod first, see docs/deployment.md):
+  #   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile certbot run --rm certbot
+  certbot:
+    image: certbot/certbot:v5.12.1
+    profiles: ["certbot"]
+    # Interpolation runs for every service, even one whose profile is inactive: a "required" variable here
+    # made every other compose command fail (deploy, backup, rollback, CI validation) until the e-mail was
+    # set. It is therefore optional for compose; certbot itself refuses to run with an empty e-mail.
+    command:
+      [
+        "certonly",
+        "--webroot",
+        "-w",
+        "/var/www/certbot",
+        "-d",
+        "${RR_SERVER_NAME}",
+        "-d",
+        "files.${RR_SERVER_NAME}",
+        "--email",
+        "${CERTBOT_EMAIL:-}",
+        "--agree-tos",
+        "--no-eff-email",
+      ]
+    # after issuing/renewing: docker compose ... exec web nginx -s reload
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    networks: [egress]
+
+networks:
+  backend:
+    internal: true # data services: no route to the internet
+  egress: {} # api/web need outbound access
+
+volumes:
+  pgdata:
+  redis-data:
+  garage-data:

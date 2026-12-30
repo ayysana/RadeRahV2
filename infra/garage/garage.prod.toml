@@ -1,0 +1,17 @@
+# Garage v2 — production config template. scripts/deploy.sh renders it to infra/runtime/garage.toml
+# (and rewrites public_endpoint to match S3_PUBLIC_ENDPOINT). Secrets arrive via environment.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+replication_factor = 1
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "garage:3901"
+
+[s3_api]
+s3_region = "raderah"
+api_bind_addr = "[::]:3900"
+public_endpoint = "https://files.raderah.ir"   # nginx proxies this host → garage:3900 (presigned URLs)
+public_endpoint_path_style = true
+
+[admin]
+api_bind_addr = "[::]:3903"

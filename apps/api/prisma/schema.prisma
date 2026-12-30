@@ -1,0 +1,793 @@
+// ================= رَدِ راه — Prisma schema =================
+// PostgreSQL 18. Connection URL lives in prisma7.config.ts / runtime adapter (Prisma 7 driver adapters).
+// Generated client: src/generated/prisma (ESM, compiled with the API). Import with .js extensions.
+// Every model maps to a snake_case table; ids are short cuid(1) strings; PII columns hold ciphertext.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- تنظیمات سیستم (key/value JSON) — Phase 0 ----------
+model SystemSetting {
+  key       String   @id @db.VarChar(80)
+  /// JSON value; shape documented per key in src/settings/setting-keys.ts
+  value     Json
+  label     String   @db.VarChar(120)
+  group     String   @db.VarChar(40)
+  /// اگر true، مقدار از طریق API عمومی (بدون احراز هویت) خوانده می‌شود
+  isPublic  Boolean  @default(false)
+  updatedBy String?  @db.VarChar(26)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([group])
+  @@map("system_settings")
+}
+
+// ---------- کاربران، نقش‌ها و وضعیت — Phase 1 ----------
+enum UserRole {
+  STUDENT
+  EDITOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model User {
+  id                  String     @id @default(cuid(1)) @db.VarChar(26)
+  /// E.164 (+989xxxxxxxxx) — encrypted with the deterministic field cipher (equality/unique index preserved)
+  phone               String?    @unique @db.VarChar(400)
+  /// lowercase — encrypted with the deterministic field cipher
+  email               String?    @unique @db.VarChar(600)
+  fullName            String     @db.VarChar(80)
+  role                UserRole   @default(STUDENT)
+  status              UserStatus @default(ACTIVE)
+  /// argon2id hash (staff only)
+  passwordHash        String?    @db.VarChar(255)
+  mfaEnabled          Boolean    @default(false)
+  /// AES-256-GCM encrypted TOTP secret (base32 inside)
+  mfaSecretEnc        String?    @db.Text
+  /// secret generated during enrollment, verified before mfaEnabled is set
+  mfaPendingSecretEnc String?    @db.Text
+  /// last TOTP time-step accepted — replay protection (codes for older steps are rejected)
+  mfaLastCounter      Int        @default(0)
+  failedLoginCount    Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  sessions      Session[]
+  mfaChallenges MfaChallenge[]
+  recoveryCodes MfaRecoveryCode[]
+  auditsAsActor AuditLog[]          @relation("AuditActor")
+  enrollments   Enrollment[]
+  spotLicences  SpotLicence[]
+  reviews       Review[]
+  wallet        Wallet?
+  walletTxns    WalletTransaction[]
+  orders        Order[]
+  payments      Payment[]
+  invoices      Invoice[]
+  notifications Notification[]
+
+  @@index([role])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+// ---------- یک‌بارمصرف ورود دانش‌آموز — Phase 1 ----------
+model OtpRequest {
+  id         String    @id @default(cuid(1)) @db.VarChar(26)
+  /// encrypted E.164 phone
+  phone      String    @db.VarChar(400)
+  /// HMAC-SHA-256(secret, phone|code) — the raw code is never stored
+  codeHmac   String    @db.Char(64)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_requests")
+}
+
+// ---------- نشست‌ها — Phase 1 ----------
+enum SessionKind {
+  STUDENT
+  STAFF
+}
+
+model Session {
+  id           String      @id @default(cuid(1)) @db.VarChar(26)
+  userId       String      @db.VarChar(26)
+  kind         SessionKind
+  /// SHA-256 of the opaque session token (cookie value is never stored)
+  tokenHash    String      @unique @db.Char(64)
+  /// SHA-256 of the CSRF secret bound to this session (also sent to the browser as a readable cookie)
+  csrfHash     String      @db.Char(64)
+  ip           String?     @db.VarChar(64)
+  userAgent    String?     @db.VarChar(300)
+  createdAt    DateTime    @default(now())
+  lastSeenAt   DateTime    @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?     @db.VarChar(40)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ---------- چالش MFA پس از رمز عبور — Phase 1 ----------
+enum MfaPurpose {
+  LOGIN
+  ENROLL
+}
+
+model MfaChallenge {
+  id         String     @id @default(cuid(1)) @db.VarChar(26)
+  userId     String     @db.VarChar(26)
+  /// LOGIN = second factor after password; ENROLL = first-time enrollment after accepting an invitation
+  purpose    MfaPurpose @default(LOGIN)
+  /// SHA-256 of the ticket
+  tokenHash  String     @unique @db.Char(64)
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("mfa_challenges")
+}
+
+// ---------- کدهای بازیابی MFA — Phase 1 ----------
+model MfaRecoveryCode {
+  id        String    @id @default(cuid(1)) @db.VarChar(26)
+  userId    String    @db.VarChar(26)
+  /// SHA-256 of the normalized code (hash, never the code)
+  codeHash  String    @db.Char(64)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@index([userId, usedAt])
+  @@map("mfa_recovery_codes")
+}
+
+// ---------- دعوت کارمندان — Phase 1 ----------
+model StaffInvitation {
+  id          String    @id @default(cuid(1)) @db.VarChar(26)
+  /// encrypted lowercase e-mail
+  email       String    @db.VarChar(600)
+  fullName    String?   @db.VarChar(80)
+  role        UserRole
+  /// SHA-256 of the invitation token (the token is only ever sent by e-mail)
+  tokenHash   String    @unique @db.Char(64)
+  invitedById String?   @db.VarChar(26)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email])
+  @@map("staff_invitations")
+}
+
+// ---------- گزارش عملیات حساس — Phase 1 ----------
+model AuditLog {
+  id         String   @id @default(cuid(1)) @db.VarChar(26)
+  actorId    String?  @db.VarChar(26)
+  actorName  String?  @db.VarChar(120)
+  action     String   @db.VarChar(64)
+  entityType String?  @db.VarChar(40)
+  entityId   String?  @db.VarChar(64)
+  /// JSON metadata — sanitized (no secrets, masked personal data)
+  metadata   Json?
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(300)
+  requestId  String?  @db.VarChar(64)
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// ---------- محتوای آموزشی: رشته ← شاخه ← دوره ← آیتم — Phase 2 ----------
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// رشتهٔ مهندسی — کلید = اسلاگِ تأییدشده در طراحی (comp، elec، …)
+model Major {
+  id        String   @id @db.VarChar(40)
+  title     String   @db.VarChar(80)
+  enTitle   String   @map("en_title") @db.VarChar(80)
+  icon      String   @db.VarChar(20) // MajorIcon در طراحی (chip | bolt | cog | …)
+  desc      String   @db.VarChar(400)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cats    Category[]
+  courses Course[]
+
+  @@index([sortOrder])
+  @@map("majors")
+}
+
+/// شاخهٔ تخصصی زیر رشته — کلید = «<majorId>.<slug>» (auto زیر برق و مکانیک جدا است)
+model Category {
+  id        String  @id @db.VarChar(80)
+  majorId   String  @db.VarChar(40)
+  slug      String  @db.VarChar(40)
+  title     String  @db.VarChar(80)
+  desc      String  @db.VarChar(400)
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  major   Major    @relation(fields: [majorId], references: [id], onDelete: Cascade)
+  courses Course[]
+
+  @@unique([majorId, slug])
+  @@index([majorId, sortOrder])
+  @@map("categories")
+}
+
+enum CourseArt {
+  ELECTRICAL
+  PROPULSION
+  GENERIC
+}
+
+/// دورهٔ تخصصی — محتوای تأییدشدهٔ طراحی اینجا زندگی می‌کند (نه در باندل جاوااسکریپت)
+model Course {
+  id            String        @id @db.VarChar(60) // slug: car-electrical-system
+  categoryId    String        @db.VarChar(80)
+  /// غیرطبقه‌بندی‌شده از شاخه (مسیریابی درختی /courses/<major>/<cat>/<course>)
+  majorId       String        @db.VarChar(40)
+  title         String        @db.VarChar(120)
+  hours         Int           @default(0)
+  instructor    String        @db.VarChar(80)
+  instructorBio String        @db.VarChar(200)
+  provider      String        @db.VarChar(120)
+  certificate   String        @db.VarChar(200)
+  platform      String        @db.VarChar(120)
+  /// لینک ثبت‌نام/ورود به کلاس (رومیت) — تا دریافت لینک خالی می‌ماند
+  link          String        @default("") @db.VarChar(600)
+  art           CourseArt     @default(GENERIC)
+  intro         String        @db.Text
+  outcomes      String[]      @default([])
+  audience      String[]      @default([])
+  /// تومان؛ ۰ = بدون هزینه (ثبت‌نام مستقیم) — تا فاز ۵ پرداخت فعّال نیست
+  price         Int           @default(0)
+  status        ContentStatus @default(DRAFT)
+  sortOrder     Int           @default(0)
+  publishedAt   DateTime?
+  /// شناسه‌های دوره در پنل SpotPlayer — فاز ۳
+  spotCourseIds String[]      @default([])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  category     Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  major        Major         @relation(fields: [majorId], references: [id], onDelete: Restrict)
+  items        CourseItem[]
+  enrollments  Enrollment[]
+  spotLicences SpotLicence[]
+  reviews      Review[]
+
+  @@index([categoryId, status, sortOrder])
+  @@index([majorId, status])
+  @@map("courses")
+}
+
+enum CourseItemKind {
+  VIDEO
+  SESSION
+  FILE
+  QUIZ
+}
+
+/// عنصر دوره (درس/جلسه/فایل) — ویدئوها در فاز ۳ به SpotPlayer وصل می‌شوند
+model CourseItem {
+  id          String         @id @default(cuid(1)) @db.VarChar(26)
+  courseId    String         @db.VarChar(60)
+  title       String         @db.VarChar(160)
+  kind        CourseItemKind @default(VIDEO)
+  sortOrder   Int            @default(0)
+  durationSec Int            @default(0)
+  externalUrl String?        @db.VarChar(600)
+  spotItemId  String?        @db.VarChar(40)
+  isPublished Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  course   Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  progress CourseItemProgress[]
+
+  @@unique([courseId, sortOrder])
+  @@index([courseId, isPublished])
+  @@map("course_items")
+}
+
+// ---------- ثبت‌نام و پیشرفت — Phase 2 ----------
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum EnrollmentSource {
+  MANUAL
+  ROOMIT
+  PAYMENT
+}
+
+model Enrollment {
+  id             String           @id @default(cuid(1)) @db.VarChar(26)
+  userId         String           @db.VarChar(26)
+  courseId       String           @db.VarChar(60)
+  status         EnrollmentStatus @default(ACTIVE)
+  source         EnrollmentSource @default(MANUAL)
+  /// ۰–۱۰۰؛ فقط سرور از روی پیشرفت آیتم‌ها می‌سازد
+  progressPct    Int              @default(0)
+  enrolledAt     DateTime         @default(now())
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  lastActivityAt DateTime?
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course       Course               @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  progress     CourseItemProgress[]
+  spotLicences SpotLicence[]
+
+  @@unique([userId, courseId])
+  @@index([courseId, status])
+  @@index([userId, status])
+  @@map("enrollments")
+}
+
+/// آخرین موقعیت پخش هر کاربر برای هر آیتم — «تنها پیشرفت» پیش می‌رود (ماکس)
+model CourseItemProgress {
+  id             String    @id @default(cuid(1)) @db.VarChar(26)
+  userId         String    @db.VarChar(26)
+  itemId         String    @db.VarChar(26)
+  enrollmentId   String    @db.VarChar(26)
+  positionSec    Int       @default(0)
+  maxPositionSec Int       @default(0)
+  completedAt    DateTime?
+  /// نخستین بار که زبان‌آموز این آیتم را باز کرد
+  openedAt       DateTime?
+  /// مجموع زمانِ «حضور» (فاصلهٔ بین گزارش‌های پیاپی، هر بار حداکثر ۶۰ ثانیه) — سقف باورپذیریِ موقعیت
+  accumulatedSec Int       @default(0)
+  /// زمان آخرین گزارش پیشرفت
+  lastReportAt   DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  item       CourseItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([enrollmentId])
+  @@map("course_item_progress")
+}
+
+// ---------- نظرات (با تأیید مدیریت) — Phase 2 ----------
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Review {
+  id           String       @id @default(cuid(1)) @db.VarChar(26)
+  userId       String       @db.VarChar(26)
+  courseId     String       @db.VarChar(60)
+  rating       Int // ۱–۵ (CHECK در مایگریشن)
+  comment      String       @db.VarChar(1000)
+  status       ReviewStatus @default(PENDING)
+  decidedAt    DateTime?
+  decidedById  String?      @db.VarChar(26)
+  rejectReason String?      @db.VarChar(200)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([courseId, status])
+  @@index([status, createdAt])
+  @@map("reviews")
+}
+
+// ---------- اسپات‌پلیر: لایسنس پخش ویدئو — Phase 3 ----------
+/// وضعیت لایسنس اسپات‌پلیر: PENDING (در صف صدور)، ACTIVE (صادرشده)، FAILED (خطای سرویس، قابل تلاش دوباره)، REVOKED (مسدودشده)
+enum SpotLicenceStatus {
+  PENDING
+  ACTIVE
+  FAILED
+  REVOKED
+}
+
+/// یک لایسنس اسپات‌پلیر برای هر ثبت‌نام؛ کلید فقط به صاحبش نشان داده می‌شود و مهر و موم‌شده ذخیره می‌شود
+model SpotLicence {
+  id           String            @id @default(cuid(1)) @db.VarChar(26)
+  userId       String            @db.VarChar(26)
+  courseId     String            @db.VarChar(60)
+  enrollmentId String            @db.VarChar(26)
+  status       SpotLicenceStatus @default(PENDING)
+  /// شناسهٔ لایسنس در اسپات‌پلیر (_id)
+  remoteId     String?           @db.VarChar(60)
+  /// کلید لایسنس، مهر و موم‌شده با FieldCipher
+  keyEnc       String?
+  /// مسیر دانلود/پخش که اسپات‌پلیر برمی‌گرداند (url)
+  url          String?           @db.VarChar(400)
+  /// مرجع خودمان (payload) — در صفحهٔ پشتیبانی دوره به‌صورت GET برمی‌گردد
+  payload      String            @db.VarChar(100)
+  /// آخرین خطای سرویس (بدون راز)
+  lastError    String?           @db.VarChar(200)
+  attempts     Int               @default(0)
+  issuedAt     DateTime?
+  revokedAt    DateTime?
+  /// چرا لغو شد: enrolment | staff | suspension — فقط «enrolment» با ثبت‌نام دوباره خودکار برمی‌گردد
+  revokeReason String?           @db.VarChar(40)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @default(now()) @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course     Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId, enrollmentId])
+  @@index([status])
+  @@index([courseId])
+  @@index([userId])
+  @@map("spot_licences")
+}
+
+// ---------- فایل‌های آموزشی و مقالات (CMS) — Phase 4 ----------
+/// دسترسی به فایل: PUBLIC (همه) یا RESTRICTED (فقط ثبت‌نام‌شدگان دوره)
+enum FileVisibility {
+  PUBLIC
+  RESTRICTED
+}
+
+/// یک فایل کتابخانهٔ آموزشی: یا روی سرویس ذخیره‌سازی ما (storageKey) یا پیوند بیرونی (externalUrl)
+model StoredFile {
+  id            String         @id @default(cuid(1)) @db.VarChar(26)
+  title         String         @db.VarChar(200)
+  description   String         @db.VarChar(600)
+  category      String         @db.VarChar(60)
+  /// قالب نمایشی (PDF، ZIP…)
+  format        String         @db.VarChar(20)
+  fileName      String         @db.VarChar(255)
+  mimeType      String         @db.VarChar(120)
+  sizeBytes     Int
+  sha256        String?        @db.Char(64)
+  /// کلید شیء در سرویس ذخیره‌سازی
+  storageKey    String?        @db.VarChar(400)
+  externalUrl   String?        @db.VarChar(600)
+  visibility    FileVisibility @default(PUBLIC)
+  /// دورهٔ لازم برای دانلود فایل محدود
+  courseId      String?        @db.VarChar(60)
+  downloadCount Int            @default(0)
+  createdBy     String?        @db.VarChar(26)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @default(now()) @updatedAt
+
+  @@index([category, createdAt])
+  @@map("files")
+}
+
+/// مقالهٔ مجلهٔ مهندسی (متن Markdown) — مقالات واقعیِ تأییدشده با seed در پایگاه داده حفظ می‌شوند
+model Article {
+  id           String        @id @db.VarChar(80)
+  title        String        @db.VarChar(200)
+  intro        String        @db.VarChar(1000)
+  body         String
+  category     String        @db.VarChar(60)
+  kicker       String?       @db.VarChar(160)
+  cover        String?       @db.VarChar(400)
+  coverSmall   String?       @db.VarChar(400)
+  coverAlt     String?       @db.VarChar(300)
+  coverCaption String?       @db.VarChar(400)
+  author       String?       @db.VarChar(120)
+  authorRole   String?       @db.VarChar(120)
+  publishedAt  DateTime?
+  tags         String[]      @default([])
+  widget       String?       @db.VarChar(20)
+  schematic    String?       @db.VarChar(20)
+  relatedId    String?       @db.VarChar(80)
+  sortOrder    Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  viewCount    Int           @default(0)
+  createdBy    String?       @db.VarChar(26)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @default(now()) @updatedAt
+
+  @@index([status, sortOrder])
+  @@index([category])
+  @@map("articles")
+}
+
+/**
+ * ───────────── Phase 5: wallet, orders, payments, invoices ─────────────
+ */
+
+/// کیف پول دانش‌آموز (تومان) — موجودی فقط از طریق ردیف‌های دفتر تراکنش تغییر می‌کند
+model Wallet {
+  id           String   @id @default(cuid(1)) @db.VarChar(26)
+  userId       String   @unique @db.VarChar(26)
+  balanceToman Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+enum WalletTxnKind {
+  /// هدیهٔ خوش‌آمدگویی — یک بار برای هر حساب
+  WELCOME_BONUS
+  /// افزایش اعتبار از درگاه
+  TOPUP
+  /// خرید دوره
+  PURCHASE
+  /// بازگشت مبلغ خرید به کیف پول
+  REFUND
+  /// تنظیم دستی کارمند (مثبت یا منفی)
+  ADJUSTMENT
+}
+
+/// دفتر حساب — هر تغییر موجودی یک ردیف؛ ردیف‌ها هیچ‌وقت حذف یا ویرایش نمی‌شوند
+model WalletTransaction {
+  id                String        @id @default(cuid(1)) @db.VarChar(26)
+  walletId          String        @db.VarChar(26)
+  userId            String        @db.VarChar(26)
+  kind              WalletTxnKind
+  /// علامت‌دار: مثبت = اعتبار، منفی = برداشت
+  amountToman       Int
+  balanceAfterToman Int
+  orderId           String?       @db.VarChar(26)
+  paymentId         String?       @db.VarChar(26)
+  description       String        @default("") @db.VarChar(200)
+  /// کارمند ثبت‌کننده (تنظیم دستی)
+  createdBy         String?       @db.VarChar(26)
+  createdAt         DateTime      @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt(sort: Desc)])
+  @@index([userId, kind])
+  @@map("wallet_transactions")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+/// سفارش خرید یک یا چند دوره؛ قیمت‌ها لحظهٔ سفارش ثابت می‌شوند
+model Order {
+  id         String      @id @default(cuid(1)) @db.VarChar(26)
+  userId     String      @db.VarChar(26)
+  status     OrderStatus @default(PENDING)
+  totalToman Int
+  /// [{ courseId, title, priceToman }] — تصویر لحظهٔ خرید
+  items      Json
+  /// WALLET | ZARINPAL | IDPAY
+  paidWith   String?     @db.VarChar(20)
+  paidAt     DateTime?
+  /// سفارش پرداخت‌نشده بعد از این زمان منقضی می‌شود
+  expiresAt  DateTime
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @default(now()) @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments Payment[]
+  invoices Invoice[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+  @@map("orders")
+}
+
+enum PaymentGateway {
+  ZARINPAL
+  IDPAY
+}
+
+enum PaymentPurpose {
+  WALLET_TOPUP
+  ORDER
+}
+
+enum PaymentStatus {
+  /// started, not yet confirmed by the gateway's verify call
+  PENDING
+  /// the gateway confirmed the payment (our verify call succeeded)
+  PAID
+  /// the gateway answered "not paid / failed" or never accepted the request
+  FAILED
+}
+
+/// یک تلاش پرداخت در درگاه؛ فقط پس از تأییدِ سرورِ ما از درگاه PAID می‌شود
+model Payment {
+  id             String         @id @default(cuid(1)) @db.VarChar(26)
+  userId         String         @db.VarChar(26)
+  purpose        PaymentPurpose
+  orderId        String?        @db.VarChar(26)
+  amountToman    Int
+  gateway        PaymentGateway
+  status         PaymentStatus  @default(PENDING)
+  /// مرجع درگاه: authority زرین‌پال یا شناسهٔ آیدی‌پی
+  authority      String?        @unique @db.VarChar(120)
+  /// شمارهٔ سفارشی که به درگاه فرستادیم (برای تطبیق در بازگشت)
+  gatewayOrderId String         @unique @db.VarChar(50)
+  /// شمارهٔ تراکنش درگاه پس از تأیید (ref_id / track_id)
+  reference      String?        @db.VarChar(120)
+  description    String         @default("") @db.VarChar(255)
+  failureReason  String?        @db.VarChar(200)
+  initiatedAt    DateTime       @default(now())
+  paidAt         DateTime?
+  finishedAt     DateTime?
+  verifiedAt     DateTime?
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([userId, initiatedAt(sort: Desc)])
+  @@index([status, initiatedAt])
+  @@map("payments")
+}
+
+enum InvoiceKind {
+  PURCHASE
+  TOPUP
+}
+
+/// صورتحساب — پس از هر پرداخت موفق صادر می‌شود
+model Invoice {
+  id            String      @id @default(cuid(1)) @db.VarChar(26)
+  /// شمارهٔ ترتیبی (۱۰۰۱، ۱۰۰۲، …)
+  no            Int         @unique
+  userId        String      @db.VarChar(26)
+  kind          InvoiceKind
+  amountToman   Int
+  orderId       String?     @db.VarChar(26)
+  paymentId     String?     @db.VarChar(26)
+  buyerName     String      @db.VarChar(80)
+  /// E.164 — با رمز میدانی مهر شده
+  buyerPhoneEnc String?     @db.VarChar(400)
+  /// [{ title, priceToman }] برای خرید
+  items         Json?
+  issuedAt      DateTime    @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, issuedAt(sort: Desc)])
+  @@map("invoices")
+}
+
+/**
+ * ───────────── Phase 7: notifications, mail log, contact inbox ─────────────
+ */
+
+enum NotificationKind {
+  /// پرداخت (شارژ یا سفارش) توسط درگاه تأیید شد
+  PAYMENT_PAID
+  /// خرید با کیف پول انجام شد و دوره‌ها فعال شدند
+  ORDER_DELIVERED
+  /// نظر دانش‌آموز تأیید یا رد شد
+  REVIEW_DECIDED
+  /// استرداد سفارش (به کیف پول یا دستی)
+  REFUND
+  /// هدیهٔ خوش‌آمدگویی حساب
+  WELCOME_BONUS
+  /// پیام مدیریتی (همگانی یا برای شرکت‌کنندگان یک دوره)
+  ADMIN
+}
+
+/// اعلانِ درون‌سامانه‌ای کاربر
+model Notification {
+  id        String           @id @default(cuid(1)) @db.VarChar(26)
+  userId    String           @db.VarChar(26)
+  kind      NotificationKind
+  title     String           @db.VarChar(160)
+  body      String           @db.VarChar(1000)
+  /// مسیر درون‌بری برنامه (مثل /dashboard یا /me/invoices)
+  link      String?          @db.VarChar(300)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mailLogs MailLog[]
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+enum MailStatus {
+  /// در صف یا در انتظار تلاش دوباره
+  PENDING
+  /// فقط وقتی سرویس ارسال تأیید کند
+  SENT
+  FAILED
+}
+
+/// گزارش هر تلاش ارسال ایمیل — فقط وقتی سرویس تأیید کند SENT می‌شود
+model MailLog {
+  id             String        @id @default(cuid(1)) @db.VarChar(26)
+  notificationId String?       @db.VarChar(26)
+  notification   Notification? @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+  userId         String        @db.VarChar(26)
+  /// نشانی گیرنده — مهرشده با رمز میدانی
+  toEnc          String        @db.VarChar(600)
+  subject        String        @db.VarChar(200)
+  status         MailStatus    @default(PENDING)
+  attempts       Int           @default(0)
+  error          String?       @db.VarChar(200)
+  sentAt         DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @default(now()) @updatedAt
+
+  @@index([status, createdAt])
+  @@map("mail_log")
+}
+
+enum ContactStatus {
+  NEW
+  READ
+  ARCHIVED
+}
+
+/// پیام فرم «ارتباط با ما»
+model ContactMessage {
+  id        String        @id @default(cuid(1)) @db.VarChar(26)
+  name      String        @db.VarChar(80)
+  /// مهرشده با رمز میدانی؛ دست‌کم یکی از ایمیل یا موبایل لازم است
+  emailEnc  String?       @db.VarChar(600)
+  phoneEnc  String?       @db.VarChar(400)
+  subject   String        @db.VarChar(160)
+  body      String        @db.VarChar(4000)
+  status    ContactStatus @default(NEW)
+  readAt    DateTime?
+  ip        String?       @db.VarChar(64)
+  userAgent String?       @db.VarChar(300)
+  createdAt DateTime      @default(now())
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("contact_messages")
+}

@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { parseBlocks, type Block, type CapSeg } from "../lib/md";
+import { safeUrl } from "../lib/safeUrl";
 
 /* ================= نمایش‌دهندهٔ امن Markdown =================
    خروجی تجزیه‌گر lib/md.ts را به کامپوننت‌های React تبدیل می‌کند؛
@@ -19,10 +20,16 @@ export function Inline({ text }: { text: string }) {
       if (m[1] !== undefined) {
         out.push(<strong key={k++}>{m[1]}</strong>);
       } else if (m[2] !== undefined) {
+        const href = safeUrl(m[3]);
+        // an article link is only a link when it is a navigable address; anything else stays text
         out.push(
-          <a key={k++} href={m[3]} target="_blank" rel="noopener noreferrer">
-            {m[2]}
-          </a>,
+          href ? (
+            <a key={k++} href={href} target="_blank" rel="noopener noreferrer">
+              {m[2]}
+            </a>
+          ) : (
+            <span key={k++}>{m[2]}</span>
+          ),
         );
       } else if (m[4] !== undefined) {
         out.push(<code key={k++}>{m[4]}</code>);
@@ -39,15 +46,16 @@ export function Inline({ text }: { text: string }) {
 function CaptionLine({ segs }: { segs: CapSeg[] }) {
   return (
     <>
-      {segs.map((s, i) =>
-        "link" in s ? (
-          <a key={i} href={s.link.url} target="_blank" rel="noopener noreferrer">
-            {s.link.text}
+      {segs.map((s, i) => {
+        const href = "link" in s ? safeUrl(s.link.url) : undefined;
+        return href ? (
+          <a key={i} href={href} target="_blank" rel="noopener noreferrer">
+            {("link" in s && s.link.text) || ""}
           </a>
         ) : (
-          <span key={i}>{s.text}</span>
-        ),
-      )}
+          <span key={i}>{"link" in s ? s.link.text : s.text}</span>
+        );
+      })}
     </>
   );
 }

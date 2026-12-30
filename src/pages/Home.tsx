@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { AUTO_TOPICS, MAJORS, coursePath, totalCats } from "../lib/courses";
+import { AUTO_TOPICS, coursePath } from "../lib/courses";
 import { TICKER_MAJORS, fa } from "../lib/data";
 import { useStore } from "../lib/store";
 import {
@@ -10,7 +10,7 @@ import CourseCard from "../components/CourseCard";
 
 /* ---------- پنل دوره‌های فعال (جای تابلوی شمارش معکوس) ---------- */
 function FeaturedPanel() {
-  const { state } = useStore();
+  const { courses } = useStore();
   return (
     <div className="relative">
       <div className="glow-breath absolute -inset-8 rounded-[2rem] bg-saff/10 blur-3xl" />
@@ -20,7 +20,7 @@ function FeaturedPanel() {
           <OpenBadge />
         </div>
         <div className="space-y-3">
-          {state.courses.map((c) => (
+          {courses.map((c) => (
             <Link
               key={c.id}
               to={coursePath(c)}
@@ -54,12 +54,12 @@ function FeaturedPanel() {
 
 /* ---------- صفحهٔ اصلی ---------- */
 export default function Home() {
-  const { state } = useStore();
+  const { state, courses, majors, totalCats } = useStore();
   const stats = [
-    { value: MAJORS.length, label: "رشتهٔ مهندسی", suffix: "" },
+    { value: majors.length, label: "رشتهٔ مهندسی", suffix: "" },
     { value: totalCats(), label: "شاخهٔ تخصصی", suffix: "+" },
     { value: AUTO_TOPICS.length, label: "حوزهٔ آموزش خودرو", suffix: "" },
-    { value: state.courses.reduce((s, c) => s + c.hours, 0), label: "ساعت آموزش در دوره‌های فعال", suffix: "" },
+    { value: courses.reduce((s, c) => s + c.hours, 0), label: "ساعت آموزش در دوره‌های فعال", suffix: "" },
   ];
 
   return (
@@ -109,7 +109,7 @@ export default function Home() {
             </Reveal>
             <Reveal delay={500}>
               <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-slate-400">
-                <span className="flex items-center gap-2"><IcLayers className="h-4 w-4 text-turq" /> {fa(MAJORS.length)} رشتهٔ مهندسی</span>
+                <span className="flex items-center gap-2"><IcLayers className="h-4 w-4 text-turq" /> {fa(majors.length)} رشتهٔ مهندسی</span>
                 <span className="flex items-center gap-2"><IcRoute className="h-4 w-4 text-saff" /> {fa(totalCats())}+ شاخهٔ تخصصی</span>
                 <span className="flex items-center gap-2"><IcCar className="h-4 w-4 text-coral" /> {fa(AUTO_TOPICS.length)} حوزهٔ آموزش خودرو</span>
               </div>
@@ -149,7 +149,7 @@ export default function Home() {
       </section>
 
       {/* ====== دوره‌های فعال ====== */}
-      {state.courses.length > 0 && (
+      {courses.length > 0 && (
         <section className="py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -166,7 +166,7 @@ export default function Home() {
               </Reveal>
             </div>
             <div className="grid gap-6 md:grid-cols-2">
-              {state.courses.map((c, i) => <CourseCard key={c.id} course={c} delay={i * 90} />)}
+              {courses.map((c, i) => <CourseCard key={c.id} course={c} delay={i * 90} />)}
             </div>
           </div>
         </section>
@@ -181,9 +181,9 @@ export default function Home() {
             desc="دوره‌ها به‌صورت درختی مرتب شده‌اند: رشتهٔ مهندسی ← شاخهٔ تخصصی ← دوره. مسیرت را مرحله‌به‌مرحله جلو برو."
           />
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {MAJORS.map((m, i) => {
+            {majors.map((m, i) => {
               const Icon = MAJOR_ICONS[m.icon];
-              const acts = state.courses.filter((c) => c.majorId === m.id);
+              const acts = courses.filter((c) => c.majorId === m.id);
               return (
                 <Reveal key={m.id} delay={(i % 4) * 90} className="h-full">
                   <Link

@@ -1,8 +1,8 @@
 import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useStore } from "../lib/store";
-import { money } from "../lib/data";
-import { Avatar, IcCheck, IcLogo, IcMenu, IcOut, IcWallet, IcX, IcMsg } from "../lib/ui";
+import { money, fa } from "../lib/data";
+import { Avatar, IcBell, IcCheck, IcLogo, IcMenu, IcMsg, IcOut, IcWallet, IcX } from "../lib/ui";
 
 const NAV = [
   { to: "/", label: "خانه" },
@@ -47,7 +47,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: boolean }>
 }
 
 function Nav() {
-  const { user, logout } = useStore();
+  const { user, wallet, unread, refreshUnread, logout, ready } = useStore();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -60,6 +60,13 @@ function Nav() {
     return () => window.removeEventListener("scroll", h);
   }, []);
   useEffect(() => setOpen(false), [pathname]);
+  /* زنگ اعلان‌ها: با هر جابه‌جایی و هر دقیقه تازه می‌شود (فقط حساب دانش‌آموزی) */
+  useEffect(() => {
+    if (!user || user.role !== "user") return;
+    void refreshUnread();
+    const t = setInterval(() => void refreshUnread(), 60_000);
+    return () => clearInterval(t);
+  }, [user?.id, pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <header
@@ -96,13 +103,32 @@ function Nav() {
         <div className="hidden items-center gap-2 lg:flex">
           {user ? (
             <>
-              <Link
-                to="/dashboard"
-                className="flex items-center gap-2 rounded-lg border border-slate-700 bg-ink2/80 px-3 py-1.5 text-sm transition hover:border-saff/60"
-              >
-                <IcWallet className="h-4 w-4 text-saff" />
-                <span className="font-bold text-slate-100">{money(user.balance)}</span>
-              </Link>
+              {/* زنگ اعلان‌ها + موجودی واقعی کیف پول (فقط حساب دانش‌آموزی) */}
+              {user.role === "user" && (
+                <Link
+                  to="/notifications"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-ink2/80 transition hover:border-turq/60"
+                  aria-label={unread ? `${fa(unread)} اعلان خوانده‌نشده` : "اعلان‌ها"}
+                  title="اعلان‌ها"
+                >
+                  <IcBell className="h-5 w-5 text-slate-200" />
+                  {unread > 0 && (
+                    <span className="absolute -left-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-coral px-1 text-[10px] font-black text-white">
+                      {fa(unread > 99 ? "۹۹+" : unread)}
+                    </span>
+                  )}
+                </Link>
+              )}
+              {user.role === "user" && (
+                <Link
+                  to="/dashboard"
+                  className="flex items-center gap-2 rounded-lg border border-slate-700 bg-ink2/80 px-3 py-1.5 text-sm transition hover:border-saff/60"
+                  aria-label={`موجودی کیف پول ${wallet ? money(wallet.balanceToman) : "در حال بارگذاری"}`}
+                >
+                  <IcWallet className="h-4 w-4 text-saff" />
+                  <span className="font-bold text-slate-100">{wallet ? money(wallet.balanceToman) : "…"}</span>
+                </Link>
+              )}
               <Link
                 to={user.role === "admin" ? "/admin" : "/dashboard"}
                 className="flex items-center gap-2 rounded-lg bg-slate-800/80 py-1.5 pl-3 pr-1.5 text-sm font-bold text-slate-100 transition hover:bg-slate-700"
@@ -118,7 +144,7 @@ function Nav() {
                 <IcOut className="h-5 w-5" />
               </button>
             </>
-          ) : (
+          ) : ready ? (
             <>
               <Link to="/login" className="rounded-lg px-4 py-2 text-sm font-bold text-slate-200 transition hover:text-turq">
                 ورود
@@ -127,7 +153,7 @@ function Nav() {
                 شروع رایگان
               </Link>
             </>
-          )}
+          ) : null}
         </div>
 
         <button
@@ -154,6 +180,18 @@ function Nav() {
               {n.label}
             </NavLink>
           ))}
+          {user?.role === "user" && (
+            <NavLink
+              to="/notifications"
+              className={({ isActive }) =>
+                `mt-1 flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold ${isActive ? "bg-turq/12 text-turq" : "text-slate-200 hover:bg-slate-800"}`
+              }
+            >
+              <IcBell className="h-4 w-4" />
+              اعلان‌ها
+              {unread > 0 && <span className="rounded-full bg-coral px-2 py-0.5 text-[10px] font-black text-white">{fa(unread)}</span>}
+            </NavLink>
+          )}
           <div className="mt-2 flex gap-2 border-t border-slate-800 pt-3">
             {user ? (
               <>
@@ -162,12 +200,12 @@ function Nav() {
                 </Link>
                 <button onClick={() => { logout(); nav("/"); }} className="btn-ghost !py-2 text-sm">خروج</button>
               </>
-            ) : (
+            ) : ready ? (
               <>
                 <Link to="/login" className="btn-ghost flex-1 justify-center !py-2 text-sm">ورود</Link>
                 <Link to="/signup" className="btn-saff flex-1 justify-center !py-2 text-sm">ثبت‌نام</Link>
               </>
-            )}
+            ) : null}
           </div>
         </nav>
       </div>

@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { MAJORS, coursePath, getCat, getMajor } from "../lib/courses";
-import { fa } from "../lib/data";
-import { avgRating, useStore } from "../lib/store";
+import type { ReviewDto } from "@raderah/shared";
+import { safeUrl } from "../lib/safeUrl";
+import { coursePath } from "../lib/courses";
+import { fa, money } from "../lib/data";
+import { useStore } from "../lib/store";
+import { api } from "../lib/api";
 import {
   Avatar, CourseArt, Crumbs, IcArrow, IcBolt, IcCap, IcCheck, IcClock, IcCog,
-  IcHeadset, IcLock, IcShield, IcUsers, MAJOR_ICONS, OpenBadge, Reveal,
+  IcHeadset, IcLock, IcShield, IcUsers, IcWallet, MAJOR_ICONS, OpenBadge, Reveal,
   SectionHead, SoonBadge, Stars,
 } from "../lib/ui";
 import CourseCard from "../components/CourseCard";
@@ -24,7 +27,7 @@ function Missing({ msg }: { msg: string }) {
    ۱) فهرست رشته‌های مهندسی — ورودی ساختار درختی دوره‌ها
    ============================================================ */
 export function Courses() {
-  const { state } = useStore();
+  const { courses, majors } = useStore();
 
   return (
     <>
@@ -47,7 +50,7 @@ export function Courses() {
       </section>
 
       {/* دوره‌های فعال — اولویت بصری */}
-      {state.courses.length > 0 && (
+      {courses.length > 0 && (
         <section className="relative overflow-hidden bg-ink2/40 py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6">
             <SectionHead
@@ -56,7 +59,7 @@ export function Courses() {
               desc="دو دورهٔ تخصصی با ارائهٔ شرکت ایپکو ایران‌خودرو و مدرک معتبر ایران‌خودرو."
             />
             <div className="grid gap-6 md:grid-cols-2">
-              {state.courses.map((c, i) => (
+              {courses.map((c, i) => (
                 <CourseCard key={c.id} course={c} delay={i * 90} />
               ))}
             </div>
@@ -73,9 +76,9 @@ export function Courses() {
             desc="هر رشتهٔ مهندسی، شاخه‌های تخصصی خودش را دارد؛ با انتخاب رشته، وارد شاخه‌ها و دوره‌های همان حوزه می‌شوی."
           />
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {MAJORS.map((m, i) => {
+            {majors.map((m, i) => {
               const Icon = MAJOR_ICONS[m.icon];
-              const acts = state.courses.filter((c) => c.majorId === m.id);
+              const acts = courses.filter((c) => c.majorId === m.id);
               return (
                 <Reveal key={m.id} delay={(i % 3) * 90} className="h-full">
                   <Link
@@ -111,12 +114,12 @@ export function Courses() {
    ============================================================ */
 export function MajorPage() {
   const { majorId } = useParams();
-  const { state } = useStore();
+  const { courses, getMajor } = useStore();
   const major = getMajor(majorId);
   if (!major) return <Missing msg="رشته‌ای با این نشانی پیدا نشد!" />;
 
   const Icon = MAJOR_ICONS[major.icon];
-  const acts = state.courses.filter((c) => c.majorId === major.id);
+  const acts = courses.filter((c) => c.majorId === major.id);
 
   return (
     <>
@@ -170,11 +173,11 @@ export function MajorPage() {
           />
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {major.cats.map((cat, i) => {
-              const catCourses = state.courses.filter((c) => c.majorId === major.id && c.catId === cat.id);
+              const catCourses = courses.filter((c) => c.majorId === major.id && c.catId === cat.slug);
               return (
                 <Reveal key={cat.id} delay={(i % 3) * 90} className="h-full">
                   <Link
-                    to={`/courses/${major.id}/${cat.id}`}
+                    to={`/courses/${major.id}/${cat.slug}`}
                     className="card-hover group flex h-full flex-col rounded-2xl border border-slate-800 bg-ink2/70 p-5 transition hover:border-turq/40"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -206,13 +209,13 @@ export function MajorPage() {
    ============================================================ */
 export function CatPage() {
   const { majorId, catId } = useParams();
-  const { state } = useStore();
+  const { courses, getMajor, getCat } = useStore();
   const major = getMajor(majorId);
   const cat = getCat(major, catId);
   if (!major || !cat) return <Missing msg="شاخه‌ای با این نشانی پیدا نشد!" />;
 
-  const list = state.courses.filter((c) => c.majorId === major.id && c.catId === cat.id);
-  const otherCats = major.cats.filter((x) => x.id !== cat.id);
+  const list = courses.filter((c) => c.majorId === major.id && c.catId === cat.slug);
+  const otherCats = major.cats.filter((x) => x.slug !== cat.slug);
 
   return (
     <>
@@ -266,7 +269,7 @@ export function CatPage() {
               {otherCats.map((x) => (
                 <Link
                   key={x.id}
-                  to={`/courses/${major.id}/${x.id}`}
+                  to={`/courses/${major.id}/${x.slug}`}
                   className="rounded-full border border-slate-700 bg-ink2/70 px-4 py-2 text-xs font-bold text-slate-300 transition hover:border-turq/50 hover:text-turq"
                 >
                   {x.title}
@@ -285,12 +288,30 @@ export function CatPage() {
    ============================================================ */
 export function CoursePage() {
   const { majorId, catId, courseId } = useParams();
-  const { state, user, enroll, addReview, toast } = useStore();
+  const { courses, user, enroll, cancelEnrollment, addReview, myReviews, refreshReviews, refreshEnrollments, toast, getMajor, getCat } = useStore();
   const nav = useNavigate();
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
+  const [reviews, setReviews] = useState<ReviewDto[]>([]);
+  const [busy, setBusy] = useState(false);
 
-  const c = state.courses.find((x) => x.id === courseId);
+  /* نظرات تأییدشدهٔ این دوره از سرور خوانده می‌شوند */
+  useEffect(() => {
+    if (!courseId) return;
+    let alive = true;
+    api<ReviewDto[]>(`courses/${courseId}/reviews?page=1&pageSize=50`)
+      .then((list) => { if (alive) setReviews(Array.isArray(list) ? list : []); })
+      .catch(() => { if (alive) setReviews([]); });
+    return () => { alive = false; };
+  }, [courseId]);
+
+  /* وضعیت ثبت‌نام و وضعیت تأیید نظر خود کاربر ممکن است در پنل مدیریت تغییر کرده باشد */
+  useEffect(() => {
+    void refreshReviews();
+    void refreshEnrollments();
+  }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const c = courses.find((x) => x.id === courseId);
 
   /* اگر نشانی با جایگاه واقعی دوره فرق داشت، به نشانی درست هدایت کن */
   if (c && (c.majorId !== majorId || c.catId !== catId))
@@ -301,32 +322,44 @@ export function CoursePage() {
   if (!c || !major || !cat) return <Missing msg="دوره‌ای با این نشانی پیدا نشد!" />;
 
   const enrolled = !!user && user.enrolled.includes(c.id);
-  const r = avgRating(state.reviews, c.id);
-  const reviews = state.reviews.filter((x) => x.targetId === c.id && x.approved);
-  const myReview = user && state.reviews.find((x) => x.targetId === c.id && x.userId === user.id);
-  const others = state.courses.filter((x) => x.id !== c.id);
+  const r = { avg: c.ratingAvg, count: c.ratingCount };
+  const myReview = user ? myReviews.find((x) => x.courseId === c.id) : undefined;
+  const others = courses.filter((x) => x.id !== c.id);
 
-  const onRegister = () => {
+  const onRegister = async () => {
     if (!user) { toast("برای ثبت‌نام اول وارد حساب شو.", "info"); nav("/login"); return; }
     if (enrolled) {
       if (c.link) window.open(c.link, "_blank", "noopener");
       return;
     }
-    const ok = enroll(c.id);
-    if (ok) {
-      toast(
-        c.link
-          ? "ثبت‌نامت انجام شد! صفحهٔ کلاس در رومیت باز شد. 🎓"
-          : "ثبت‌نامت ثبت شد و دوره به «دوره‌های من» اضافه شد. 🎓",
-      );
-      if (c.link) window.open(c.link, "_blank", "noopener");
-    }
+    if (c.price > 0) { nav(`/checkout?course=${encodeURIComponent(c.id)}`); return; } // پرداخت (فاز ۵)
+    setBusy(true);
+    const err = await enroll(c.id);
+    setBusy(false);
+    if (err) { toast(err, "err"); return; }
+    toast(
+      c.link
+        ? "ثبت‌نامت انجام شد! صفحهٔ کلاس در رومیت باز شد. 🎓"
+        : "ثبت‌نامت ثبت شد و دوره به «دوره‌های من» اضافه شد. 🎓",
+    );
+    if (c.link) window.open(c.link, "_blank", "noopener");
   };
 
-  const onReview = () => {
+  const onCancel = async () => {
+    setBusy(true);
+    const err = await cancelEnrollment(c.id);
+    setBusy(false);
+    if (err) toast(err, "err");
+  };
+
+  const onReview = async () => {
     if (rating === 0) { toast("اول امتیاز ستاره‌ای بده.", "err"); return; }
     if (comment.trim().length < 5) { toast("نظرت را کمی کامل‌تر بنویس.", "err"); return; }
-    addReview(c.id, rating, comment.trim());
+    setBusy(true);
+    const err = await addReview(c.id, rating, comment.trim());
+    setBusy(false);
+    if (err) { toast(err, "err"); return; }
+    toast("نظرت ثبت شد و پس از تأیید مدیریت نمایش داده می‌شود. 🙏");
     setRating(0); setComment("");
   };
 
@@ -341,7 +374,7 @@ export function CoursePage() {
             <Crumbs items={[
               { label: "دوره‌ها", to: "/courses" },
               { label: major.title, to: `/courses/${major.id}` },
-              { label: cat.title, to: `/courses/${major.id}/${cat.id}` },
+              { label: cat.title, to: `/courses/${major.id}/${cat.slug}` },
             ]} />
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <OpenBadge />
@@ -485,7 +518,7 @@ export function CoursePage() {
                     نظرسنجی فقط برای ثبت‌نام‌شدگان دوره فعال است؛ بعد از ثبت‌نام می‌توانی امتیاز و نظرت را بنویسی.
                   </p>
                 )}
-                {enrolled && !myReview && (
+                {enrolled && (!myReview || myReview.status === "REJECTED") && (
                   <div className="mt-4 space-y-4">
                     <div>
                       <p className="mb-2 text-sm font-bold text-slate-300">این دوره چطور بود؟</p>
@@ -498,12 +531,17 @@ export function CoursePage() {
                       placeholder="کیفیت تدریس، محتوا و پشتیبانی را چطور دیدی؟"
                       className="inp resize-none"
                     />
-                    <button onClick={onReview} className="btn-turq">ثبت نظر و امتیاز</button>
+                    {myReview?.status === "REJECTED" && (
+                      <p className="rounded-lg bg-coral/10 px-3 py-2 text-xs leading-6 text-coral">
+                        این نظر تأیید نشد{myReview.rejectReason ? ` (${myReview.rejectReason})` : ""}؛ آن را اصلاح و دوباره بفرست.
+                      </p>
+                    )}
+                    <button onClick={onReview} disabled={busy} className="btn-turq disabled:cursor-not-allowed disabled:opacity-60">ثبت نظر و امتیاز</button>
                   </div>
                 )}
-                {enrolled && myReview && (
+                {enrolled && myReview && myReview.status !== "REJECTED" && (
                   <p className="mt-3 flex items-center gap-2 text-sm font-bold text-turq">
-                    <IcCheck className="h-5 w-5" /> نظر تو ثبت شد — {myReview.approved ? "منتشر شده است." : "در انتظار تأیید مدیریت است."}
+                    <IcCheck className="h-5 w-5" /> نظر تو ثبت شد — {myReview.status === "APPROVED" ? "منتشر شده است." : "در انتظار تأیید مدیریت است."}
                   </p>
                 )}
                 {reviews.length > 0 && (
@@ -525,7 +563,7 @@ export function CoursePage() {
                     ))}
                   </div>
                 )}
-                {r.count === 0 && enrolled && !myReview && (
+                {r.count === 0 && enrolled && (!myReview || myReview.status === "REJECTED") && (
                   <p className="mt-4 text-xs text-slate-500">اولین نفری باش که نظر می‌دهد؛ تجربهٔ تو برای بقیه ارزشمند است.</p>
                 )}
               </div>
@@ -543,6 +581,7 @@ export function CoursePage() {
 
                 <ul className="mt-5 space-y-3 border-t border-slate-800 pt-5 text-sm">
                   {[
+                    { l: "هزینهٔ دوره", v: c.price > 0 ? money(c.price) : "رایگان", ic: <IcWallet className="h-4 w-4" /> },
                     { l: "مدت دوره", v: `${fa(c.hours)} ساعت`, ic: <IcClock className="h-4 w-4" /> },
                     { l: "مدرس", v: c.instructor, ic: <IcCap className="h-4 w-4" /> },
                     { l: "ارائه‌دهنده", v: c.provider, ic: <IcShield className="h-4 w-4" /> },
@@ -557,20 +596,29 @@ export function CoursePage() {
                 </ul>
 
                 {enrolled ? (
-                  c.link ? (
-                    <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq mt-5 w-full justify-center py-3 text-base">
-                      ورود به کلاس در رومیت
+                  <div className="mt-5 space-y-3">
+                    {c.link ? (
+                      <a href={safeUrl(c.link)} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center py-3 text-base">
+                        ورود به کلاس در رومیت
+                        <IcArrow className="h-5 w-5" />
+                      </a>
+                    ) : (
+                      <div className="rounded-xl border border-turq/40 bg-turq/10 p-4 text-center">
+                        <p className="flex items-center justify-center gap-2 font-black text-turq"><IcCheck className="h-5 w-5" /> ثبت‌نام شدی!</p>
+                        <p className="mt-1.5 text-xs leading-6 text-slate-400">لینک ورود به کلاس در رومیت به‌زودی همین‌جا قرار می‌گیرد.</p>
+                      </div>
+                    )}
+                    <Link to={`${coursePath(c)}/watch`} className="btn-turq w-full justify-center py-3 text-base">
+                      ورود به درس‌های دوره
                       <IcArrow className="h-5 w-5" />
-                    </a>
-                  ) : (
-                    <div className="mt-5 rounded-xl border border-turq/40 bg-turq/10 p-4 text-center">
-                      <p className="flex items-center justify-center gap-2 font-black text-turq"><IcCheck className="h-5 w-5" /> ثبت‌نام شدی!</p>
-                      <p className="mt-1.5 text-xs leading-6 text-slate-400">لینک ورود به کلاس در رومیت به‌زودی همین‌جا قرار می‌گیرد.</p>
-                    </div>
-                  )
+                    </Link>
+                    <button onClick={onCancel} disabled={busy} className="mx-auto block cursor-pointer text-xs font-bold text-slate-400 transition hover:text-coral disabled:opacity-60">
+                      لغو ثبت‌نام
+                    </button>
+                  </div>
                 ) : (
-                  <button onClick={onRegister} className="btn-saff mt-5 w-full justify-center py-3 text-base">
-                    ثبت‌نام در دوره
+                  <button onClick={onRegister} disabled={busy} className="btn-saff mt-5 w-full justify-center py-3 text-base disabled:cursor-not-allowed disabled:opacity-60">
+                    {busy ? "در حال ثبت…" : c.price > 0 ? "پرداخت و ثبت‌نام" : "ثبت‌نام در دوره"}
                     <IcArrow className="h-5 w-5" />
                   </button>
                 )}

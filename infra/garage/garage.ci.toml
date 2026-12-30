@@ -1,0 +1,23 @@
+# Garage v2 — CI-only configuration (GitHub Actions, `api-tests` job, "Start Garage" step).
+#
+# Why a separate file: GitHub Actions starts `services:` before the job's steps — i.e. before
+# actions/checkout — so a service container can never bind-mount a repository file. Garage is therefore
+# started by a step after the checkout; this file is what that step mounts. It is never used by the
+# development or production stacks (those use garage.toml / garage.prod.toml).
+#
+# Everything here is throwaway and public: the RPC secret, admin token and the default S3 key/bucket arrive
+# through the environment from the workflow (GARAGE_RPC_SECRET, GARAGE_ADMIN_TOKEN, GARAGE_DEFAULT_ACCESS_KEY,
+# GARAGE_DEFAULT_SECRET_KEY, GARAGE_DEFAULT_BUCKET). Data lives inside the container and vanishes with it.
+metadata_dir = "/var/lib/garage/meta" # created by Garage if missing
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+replication_factor = 1
+rpc_bind_addr = "0.0.0.0:3901" # published nowhere: only the S3 and admin ports are mapped to loopback
+rpc_public_addr = "127.0.0.1:3901" # single node: it only ever needs to reach itself
+
+[s3_api]
+s3_region = "raderah" # = S3_REGION the API signs with (apps/api/.env.test)
+api_bind_addr = "0.0.0.0:3900" # → 127.0.0.1:9000 on the runner
+
+[admin]
+api_bind_addr = "0.0.0.0:3903" # → 127.0.0.1:9001 on the runner (diagnostics only)

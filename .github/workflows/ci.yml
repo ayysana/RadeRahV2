@@ -1,0 +1,369 @@
+# RadeRah CI — runs on every push and pull request (development happens on work/raderah-complete-platform).
+# Jobs: lockfile sync → static checks → production builds → API tests on real PostgreSQL 18 / Redis / Garage
+#       → web tests → end-to-end (Playwright: real browser, production build, real API) → Docker images + compose
+#       validation → dependency audit.
+# Actions are pinned to commit SHAs (comments keep the version visible; Dependabot proposes updates).
+# Actions are pinned to commit SHAs (comments keep the version visible; Dependabot proposes updates).
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+  NPM_CONFIG_FUND: "false"
+  NPM_CONFIG_AUDIT: "false"
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+  TZ: "UTC"
+
+# The lockfile is regenerated on GitHub when workspace manifests change (the GitHub connector used for
+# pushes cannot transfer large files). Restricted to pushes by the repository owner on work/** branches;
+# it can only ever commit package-lock.json. Every other job checks out its result.
+jobs:
+  lockfile:
+    name: Lockfile sync
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/work/') && github.actor == github.repository_owner
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install --package-lock-only --no-audit --no-fund
+      - name: Commit only if the lockfile changed
+        id: commit
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "chore: sync package-lock.json [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+  static:
+    name: Lint, typecheck, format
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @raderah/shared
+      - run: npm run db:generate -w @raderah/api
+      - run: npm run lint
+      - run: npm run typecheck:all
+      - run: npm run format:check
+
+  build:
+    name: Production builds
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Clean install from the lockfile is reproducible (no lockfile drift)
+        run: git diff --exit-code -- package-lock.json
+      - run: npm run build:shared
+      - run: npm run db:generate -w @raderah/api
+      - run: npm run build -w @raderah/api
+      - name: Prisma client is compiled into the API build
+        run: test -f apps/api/dist/src/generated/prisma/client.js
+      - run: npm run build
+      - name: Approved SPA shell is built (lang=fa, dir=rtl, title, stylesheet)
+        run: |
+          grep -q 'lang="fa" dir="rtl"' dist/index.html
+          grep -q "رَدِ راه" dist/index.html
+          ls dist/assets/index-*.css
+          ls dist/assets/index-*.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-output
+          path: |
+            dist
+            apps/api/dist
+            packages/shared/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  api-tests:
+    name: API tests (PostgreSQL 18 · Redis · Garage)
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-trixie
+        env:
+          POSTGRES_USER: raderah_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: raderah_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U raderah_ci -d raderah_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4.12
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://raderah_ci:ci_only_password@127.0.0.1:5432/raderah_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+      S3_ACCESS_KEY_ID: GKCItestaccesskey01
+      S3_SECRET_ACCESS_KEY: ci-only-secret-key-for-garage-tests
+      S3_BUCKET: raderah-ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @raderah/shared
+      - run: npm run db:generate -w @raderah/api
+      # the storage smoke (below) imports the compiled API's real StorageService
+      - run: npm run build -w @raderah/api
+      # GitHub Actions starts `services:` before the job's steps — i.e. before actions/checkout — so a service
+      # container can never bind-mount a repository file (the first run failed with "bind source path does not
+      # exist: …/infra/garage/garage.toml"). Garage is started here, after the checkout, with the CI-only
+      # configuration and the same throwaway credentials this job's S3_* variables carry.
+      - name: Start Garage (S3) with the CI configuration and wait for its health check
+        run: |
+          set -euo pipefail
+          docker rm -f garage > /dev/null 2>&1 || true
+          docker run -d --name garage \
+            --health-cmd "/garage status" --health-interval 2s --health-timeout 5s \
+            --health-retries 30 --health-start-period 5s \
+            -v "$PWD/infra/garage/garage.ci.toml:/etc/garage.toml:ro" \
+            -p 127.0.0.1:9000:3900 -p 127.0.0.1:9001:3903 \
+            -e GARAGE_RPC_SECRET=0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100 \
+            -e GARAGE_ADMIN_TOKEN=ci-admin-token \
+            -e GARAGE_DEFAULT_ACCESS_KEY=GKCItestaccesskey01 \
+            -e GARAGE_DEFAULT_SECRET_KEY=ci-only-secret-key-for-garage-tests \
+            -e GARAGE_DEFAULT_BUCKET=raderah-ci \
+            dxflrs/garage:v2.6.0 /garage server --single-node --default-bucket
+          status=unknown
+          for i in $(seq 1 90); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' garage 2> /dev/null || echo missing)
+            [ "$status" = healthy ] && break
+            [ "$status" = unhealthy ] && break
+            sleep 1
+          done
+          echo "Garage health: $status after ${i}s"
+          if [ "$status" != healthy ]; then
+            echo "::group::Garage container state"
+            docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} oom={{.State.OOMKilled}}' garage || true
+            echo "::endgroup::"
+            echo "::group::Garage logs"
+            docker logs garage 2>&1 | tail -60 || true
+            echo "::endgroup::"
+            exit 1
+          fi
+      - name: Migrate an empty test database
+        run: npm run db:migrate -w @raderah/api
+      - name: Migration drift check (database == schema.prisma)
+        working-directory: apps/api
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Unit + integration tests (coverage)
+        run: npm test -w @raderah/api -- --coverage
+      # proves the S3 driver against the real Garage this job started (no Jest suite connects to it)
+      - name: Storage smoke against the CI Garage (put → get → presigned link → delete → bucket check)
+        run: node --env-file=apps/api/.env.test scripts/storage-smoke.mjs
+      - name: Development seed applies to a fresh database and is idempotent
+        working-directory: apps/api
+        env:
+          # public test-only values (same as apps/api/.env.test): the demo student's phone is sealed at rest
+          OTP_HMAC_SECRET: local-test-only-otp-hmac-secret-0123456789abcdef
+          MFA_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+          FIELD_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+        run: |
+          # Prisma 7: reset applies every migration and then runs the configured seed itself
+          npx prisma migrate reset --force
+          npx prisma db seed   # idempotent (upsert by natural key)
+          node --input-type=module -e '
+            import pg from "pg";
+            const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+            await c.connect();
+            const n = (await c.query("select count(*)::int as n from users")).rows[0].n;
+            await c.end();
+            if (n !== 1) { console.error("demo seed must create exactly one student, found " + n); process.exit(1); }
+            console.log("demo seed idempotent: exactly one student");
+          '
+      - name: Production seed (reference content only) creates no accounts
+        working-directory: apps/api
+        env:
+          SEED_MODE: production
+        run: |
+          npx prisma migrate reset --force # reset runs the seed in the configured mode
+          npx prisma db seed
+          node --input-type=module -e '
+            import pg from "pg";
+            const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+            await c.connect();
+            const n = (await c.query("select count(*)::int as n from users")).rows[0].n;
+            await c.end();
+            if (n !== 0) { console.error("production seed must never create accounts, found " + n); process.exit(1); }
+            console.log("production seed created no accounts: ok");
+          '
+
+  e2e:
+    name: End-to-end (Playwright · Chromium)
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-trixie
+        env:
+          POSTGRES_USER: raderah_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U raderah_ci" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4.12
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      E2E_DATABASE_URL: postgresql://raderah_ci:ci_only_password@127.0.0.1:5432/raderah_e2e
+      REDIS_URL: redis://127.0.0.1:6379/0
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @raderah/shared
+      - run: npm run db:generate -w @raderah/api
+      - run: npm run build -w @raderah/api
+      - run: npx playwright install --with-deps chromium
+      - name: Journeys (student + staff) against the production build and the real API
+        run: npx playwright test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
+  web-tests:
+    name: Web tests (Vitest)
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @raderah/shared
+      - run: npm test -- --coverage
+
+  docker:
+    name: Docker images & compose validation
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - name: Build API runtime image
+        run: docker build --target runtime -f apps/api/Dockerfile -t raderah-api:ci .
+      - name: Build API tools image (migrations/seed)
+        run: docker build --target tools -f apps/api/Dockerfile -t raderah-api-tools:ci .
+      - name: Build web image
+        run: docker build -f Dockerfile -t raderah-web:ci .
+      - name: API image runs as non-root and refuses invalid configuration
+        run: |
+          set -eu
+          out=$(docker run --rm raderah-api:ci node -e 'console.log(process.getuid())') && [ "$out" = "1000" ]
+          docker run --rm -e NODE_ENV=production -e DATABASE_URL=mysql://x raderah-api:ci 2>&1 | grep -q "refused to start"
+      # Real nginx inside the image, both server-block templates. The checks publish on fresh free loopback ports:
+      # the first version used fixed ports and curl on 127.0.0.1:8443 was answered by a foreign listener of the
+      # shared runner image ("SSL_ERROR_SYSCALL") — see scripts/ci/web-image-checks.sh. On failure the script
+      # prints the container state, its logs and the host listeners instead of the last curl message.
+      - name: "Web image — plain HTTP template: SPA, /healthz, files.<name> proxied"
+        run: scripts/ci/web-image-checks.sh http
+      - name: "Web image — production TLS template: both names, certificate, HSTS, redirects, files. proxy"
+        run: scripts/ci/web-image-checks.sh tls
+      - name: Compose files are valid (dev + prod)
+        run: |
+          set -eu
+          cp infra/.env.dev.example infra/.env.dev
+          cp infra/.env.prod.example infra/.env.prod
+          mkdir -p infra/runtime && cp infra/garage/garage.prod.toml infra/runtime/garage.toml
+          docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev config --quiet
+          docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod config --quiet
+
+  audit:
+    name: Dependency vulnerability audit
+    needs: lockfile
+    if: always() && needs.lockfile.result != 'failure'
+    runs-on: ubuntu-24.04
+    continue-on-error: true # upstream advisories are reported as an artifact + summary, never hidden
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.lockfile.outputs.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: npm audit (all installed dependencies)
+        run: npm audit --json > audit.json || true
+      - name: Summary
+        run: node scripts/audit-summary.mjs audit.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-audit
+          path: audit.json
+          retention-days: 14

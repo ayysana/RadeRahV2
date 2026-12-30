@@ -1,5 +1,7 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
+import { AuthProvider } from "./lib/auth";
+import { CatalogProvider } from "./lib/catalog";
 import { StoreProvider } from "./lib/store";
 import Home from "./pages/Home";
 import { CatPage, CoursePage, Courses, MajorPage } from "./pages/Courses";
@@ -7,22 +9,33 @@ import Auto from "./pages/Auto";
 import { ArticleDetail, LearnArticles, LearnFiles, LearnHome } from "./pages/Learn";
 import MajorsComingSoon from "./pages/ComingSoon";
 import Contact from "./pages/Contact";
-import { Login, Signup } from "./pages/Auth";
+import { CompleteProfile, Login, Signup } from "./pages/Auth";
+import { StaffAccept, StaffLogin } from "./pages/StaffAuth";
 import Dashboard from "./pages/Dashboard";
+import Checkout from "./pages/Checkout";
+import PayResult from "./pages/PayResult";
+import FakePay from "./pages/FakePay";
+import { InvoiceDetail, Invoices } from "./pages/Invoices";
+import Notifications from "./pages/Notifications";
 import Admin from "./pages/Admin";
+import Watch from "./pages/Watch";
 
 export default function App() {
   return (
-    <StoreProvider>
-      <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Layout>
-          <Routes>
+    <AuthProvider>
+      <CatalogProvider>
+      <StoreProvider>
+        <HashRouter>
+          <Layout>
+            <Routes>
             <Route path="/" element={<Home />} />
             {/* ساختار درختی دوره‌های تخصصی: رشته ← شاخه ← دوره */}
             <Route path="/courses" element={<Courses />} />
             <Route path="/courses/:majorId" element={<MajorPage />} />
             <Route path="/courses/:majorId/:catId" element={<CatPage />} />
             <Route path="/courses/:majorId/:catId/:courseId" element={<CoursePage />} />
+            {/* درس‌های یک دورهٔ ثبت‌نام‌شده (پخش‌کنندهٔ اسپات‌پلیر + پیشرفت) */}
+            <Route path="/courses/:majorId/:catId/:courseId/watch" element={<Watch />} />
             {/* دوره‌های تخصصی خودرو (حوزه‌های آینده) */}
             <Route path="/auto" element={<Auto />} />
             {/* فایل‌ها و مطالب آموزشی */}
@@ -35,12 +48,27 @@ export default function App() {
             <Route path="/contact" element={<Contact />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
+            {/* تکمیل نام برای حساب‌های تازه (پس از ورود با کد) */}
+            <Route path="/profile/complete" element={<CompleteProfile />} />
+            {/* کارمندان: ایمیل + رمز عبور + احراز هویت دو مرحله‌ای */}
+            <Route path="/staff/login" element={<StaffLogin />} />
+            <Route path="/staff/accept" element={<StaffAccept />} />
             <Route path="/dashboard" element={<Dashboard />} />
+            {/* ───── پرداخت (فاز ۵) ───── */}
+            <Route path="/checkout" element={<Checkout />} />
+            <Route path="/pay/result" element={<PayResult />} />
+            <Route path="/pay/fake" element={<FakePay />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/me/invoices" element={<Invoices />} />
+            <Route path="/me/invoices/:id" element={<InvoiceDetail />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Layout>
-      </HashRouter>
-    </StoreProvider>
+            </Routes>
+          </Layout>
+        </HashRouter>
+      </StoreProvider>
+      </CatalogProvider>
+    </AuthProvider>
   );
 }
