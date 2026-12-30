@@ -36,7 +36,8 @@ controller/service/DTOs, all in one codebase and one transaction boundary (the d
 | `infra/` | `docker-compose.dev.yml`, `docker-compose.prod.yml`, nginx (`nginx.conf`, `snippets/`, `templates-http/`, `templates-tls/`), Garage S3 config (`garage/`), env templates (`*.example`). |
 | `scripts/` | `deploy.sh`, `rollback.sh`, `backup.sh`, `restore.sh`, `smoke.sh`, `lib.sh`. |
 | `docs/` | This documentation set. |
-| `.github/workflows/ci.yml` | CI (lint/typecheck/format → builds → API tests on PostgreSQL 18/Redis/Garage → web tests → Docker + compose validation → dependency audit). |
+| `.github/workflows/ci.yml` | CI (lockfile sync → lint/typecheck/format → builds → API tests on PostgreSQL 18/Redis/Garage → **end-to-end in Chromium against the production build** → web tests → Docker + compose validation → dependency audit). |
+| `e2e/` + `playwright.config.ts` | End-to-end journeys (student, staff) against the real API with development providers; the setup prepares a dedicated database and the first staff invitation. |
 | `Dockerfile` (root) | Web image (Vite build → nginx). `apps/api/Dockerfile` builds the API (`runtime`, `tools` stages). |
 
 npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; every dependency is

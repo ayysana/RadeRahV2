@@ -2,6 +2,9 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/com
 import { Redis } from "ioredis";
 import { AppConfigService } from "../config/index.js";
 
+/** namespace of every key the API writes to Redis (rate-limit windows); tools that reset or inspect them use it */
+export const RATE_LIMIT_KEY_PREFIX = "raderah:";
+
 export interface RateLimitResult {
   allowed: boolean;
   /** remaining requests in the current window */
@@ -95,7 +98,7 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
         connectTimeout: 3_000,
         commandTimeout: 2_000,
         retryStrategy: (times) => Math.min(times * 200, 2_000),
-        keyPrefix: "raderah:",
+        keyPrefix: RATE_LIMIT_KEY_PREFIX,
       });
       // ioredis emits "error" while reconnecting; without a listener that would crash the process
       this.redis.on("error", () => undefined);

@@ -9,7 +9,8 @@ npm run db:migrate             # prisma migrate deploy (apps/api/.env)
 npm run db:seed                # development seed (reference content + demo data)
 npm run dev                    # approved frontend on :3000 (proxies /api → :4000)
 npm run dev -w @raderah/api    # API on :4000 (tsc watch + node --watch)
-npm test && npm test -w @raderah/api
+npm test && npm test -w @raderah/api          # unit + integration (PostgreSQL, Redis)
+npm run test:e2e                             # Playwright journeys (build the API first; npx playwright install chromium)
 npm run lint && npm run typecheck:all && npm run build:all
 ```
 

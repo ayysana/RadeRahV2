@@ -175,6 +175,55 @@ Every finding of the review (`docs/security.md`, Phase 8) has a test that failed
 | Storage driver against a real S3 endpoint (put, byte-identical get, signed link, delete, bucket check) — used to re-verify the upgraded AWS SDK against Garage | `scripts/storage-smoke.mjs` | smoke |
 
 Run locally in this environment: API **164 tests / 20 suites**, web **20 tests / 5 suites**, all passing (`npm audit`: 0 critical, 0 high reachable).
+
+## Phase 9 — end-to-end (Playwright)
+
+Real Chromium against the **production web build** (Vite preview of `dist/`, proxying `/api` like nginx) and the **real API**
+on a dedicated database with development providers: console SMS/mail, fake gateway, in-memory storage, SpotPlayer mock. The
+OTP codes and the invitation link are read from what the console providers print — nothing inside the application is replaced.
+
+`e2e/global-setup.ts` creates `raderah_e2e` if needed, runs `prisma migrate deploy`, truncates every table, seeds the reference
+content, prices one course within reach of the welcome bonus, creates the **first staff invitation** with the real CLI, starts the
+API and waits for its health check. `global-teardown.ts` stops the API. Sessions are saved between journeys
+(`storageState`) so later tests do not repeat the OTP round-trip.
+
+Two determinism rules of the harness, both found by rerunning the suite:
+
+- **Earlier runs must not block the next one.** The setup deletes the API's rate-limit windows in Redis (the rate limiter
+  namespaces them `raderah:rl:*`; `RATE_LIMIT_KEY_PREFIX` is exported from `apps/api/src/ratelimit` and imported from the
+  compiled module, so the harness cannot drift from the API). Without this the fifth sign-up of the day hit the per-phone
+  OTP quota (`429`, "۲۴۴۶ ثانیه") and every later journey failed. Nothing else in that database is touched.
+- **No third-party CDN in the `load` event.** The approved shell loads Google Fonts through a render-blocking stylesheet;
+  when that request stalls, `load` never fires and `page.goto` times out before anything is asserted. The fixture in
+  `e2e/fixtures.ts` answers `fonts.googleapis.com` / `fonts.gstatic.com` with an empty stylesheet (system font fallback;
+  the bundle, the API and every assertion are unchanged). `index.html` itself is untouched.
+- Admin navigation buttons grow a pending badge once the overview loads («نظرات» becomes «نظرات ۱»), so the journeys
+  anchor the tab name (`/^نظرات/`) instead of matching any button that contains the word.
+
+| Journey | What it proves | File |
+| --- | --- | --- |
+| Student sign-up | home → «شروع رایگان» → phone → OTP from the console provider → name → dashboard; welcome bonus `۵۰٬۰۰۰`; header bell `۱ اعلان خوانده‌نشده` → notifications page → opening the announcement marks it read | `e2e/01-student.spec.ts` |
+| Wallet purchase | course page «پرداخت و ثبت‌نام» → checkout «پرداخت با کیف پول» → lesson page reachable → balance `۳۰٬۰۰۰` → review form → "pending until staff approve" | idem |
+| Gateway top-up | dashboard «شارژ کیف پول» → fake bank page says it is a test gateway → «پرداخت موفق» → result page «پرداختت تأیید شد» → balance, invoice «افزایش اعتبار کیف پول», notification | idem |
+| Contact form | public form → «پیام رسید» | idem |
+| Anonymous | protected pages redirect to sign-in (`/dashboard` → `/login`, `/admin` → `/staff/login`) | idem |
+| Staff enrolment | invitation link → password → secret shown on the page → TOTP → recovery codes (shown once, "ورود به پنل" stays disabled until they are acknowledged) → admin panel | `e2e/02-staff.spec.ts` |
+| Administration | reviews tab approves the learner's review → inbox shows the contact message, "خواندم" then "بایگانی" → broadcast to all students "ثبت شد برای ۱ نفر" | idem |
+| Learner sees it | notifications page shows the broadcast and "نظر شما تأیید شد"; the approved review is published on the course page | idem |
+| Staff sign-in | wrong TOTP refused; the next time step's code opens the panel | idem |
+
+Every journey also asserts **no uncaught page errors** and **no `javascript:`/`data:` links** in the DOM.
+
+```bash
+npm run build -w @raderah/api && npm run test:e2e          # first time: npx playwright install chromium
+E2E_DATABASE_URL=postgresql://… npx playwright test        # another database (CI does this)
+```
+
+Run locally in this environment: **10 passed** three times in a row after a failing run (~33 s each, ~2.5 min while every page still waited for Google Fonts). CI: job `e2e` (PostgreSQL 18 + Redis services, Chromium with system
+dependencies, HTML report and traces uploaded on failure). While adding the job the workflow file was found to lack its top-level
+`jobs:` key (every job sat at the root, which GitHub rejects) — fixed in the same commit; the workflow is validated as YAML
+with all eight jobs (`lockfile`, `static`, `build`, `api-tests`, `e2e`, `web-tests`, `docker`, `audit`) and will run for the first
+time once the branch is on GitHub.
 CSS check: 790 preview rules preserved, 66 utility classes added.
 
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

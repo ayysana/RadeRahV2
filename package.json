@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:all": "npm run typecheck && npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
-    "format:check": "prettier --check \"apps/api/**/*.ts\" \"apps/api/**/*.mjs\" \"apps/api/**/*.json\" \"packages/shared/**/*.ts\" \"packages/shared/**/*.json\" \".github/**/*.yml\" \"eslint.config.mjs\" \"vite.config.ts\" \"tests/**/*.ts\" \"docs/**/*.md\" \"README.md\" \"package.json\" \"tsconfig.json\"",
+    "format:check": "prettier --check \"apps/api/**/*.ts\" \"apps/api/**/*.mjs\" \"apps/api/**/*.json\" \"packages/shared/**/*.ts\" \"packages/shared/**/*.json\" \".github/**/*.yml\" \"eslint.config.mjs\" \"vite.config.ts\" \"tests/**/*.ts\" \"e2e/**/*.ts\" \"playwright.config.ts\" \"docs/**/*.md\" \"README.md\" \"package.json\" \"tsconfig.json\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.3",
     "@testing-library/dom": "10.4.1",
     "@testing-library/jest-dom": "6.9.1",

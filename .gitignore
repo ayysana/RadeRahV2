@@ -31,3 +31,4 @@ infra/.env.prod
 infra/certbot/
 backups/
 
+e2e/.setup/
