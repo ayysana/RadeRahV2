@@ -22,12 +22,14 @@ import Admin from "./pages/Admin";
 import Watch from "./pages/Watch";
 
 /**
- * The fake gateway's "bank page" exists ONLY in development/test builds (import.meta.env.DEV is
- * statically replaced, so the dynamic import is dead code the production bundle never carries;
- * the route itself 404s into the SPA → raw JSON, and its buttons link API routes that do not
- * exist in production). The real API answers PAYMENT_PROVIDER=fake in development.
+ * The fake gateway's "bank page" exists only where the fake gateway can: development builds and
+ * the dedicated e2e build (`vite build --mode e2e`). Both conditions are statically replaced at
+ * build time, so a real production bundle carries none of it — the dynamic import is dead code
+ * there — while the Playwright journey against PAYMENT_PROVIDER=fake keeps working (the e2e
+ * webServer builds with --mode e2e; a stray visitor of #/pay/fake in production gets the SPA).
  */
-const FakePay = import.meta.env.DEV ? lazy(() => import("./pages/FakePay")) : null;
+const fakeGatewayBuild = import.meta.env.DEV || import.meta.env.MODE === "e2e";
+const FakePay = fakeGatewayBuild ? lazy(() => import("./pages/FakePay")) : null;
 
 export default function App() {
   return (
