@@ -77,6 +77,13 @@ http_assertions() { # published port
   # files.<name> is proxied to the object store: nothing listens on garage:3900 here → 502, never the SPA's 200
   code=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -H 'Host: files.localhost' "http://127.0.0.1:${port}/raderah/probe.bin")
   [ "$code" = 502 ] || die "files.localhost must be proxied to the object store (expected 502, got $code)"
+  # ACME http-01 challenges are answered from the webroot on BOTH names (the first certificate is
+  # issued while the stack still runs the HTTP template): never the SPA, never a proxy — 404 here
+  # (the webroot is not even mounted in this container), and the same for files.<name>
+  code=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/.well-known/acme-challenge/probe")
+  [ "$code" = 404 ] || die "the ACME challenge location on the app name must not be served by the SPA (expected 404, got $code)"
+  code=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -H 'Host: files.localhost' "http://127.0.0.1:${port}/.well-known/acme-challenge/probe")
+  [ "$code" = 404 ] || die "the ACME challenge location on files.<name> must not be proxied to the object store (expected 404, got $code)"
 }
 
 http_check() {
@@ -99,7 +106,8 @@ http_check() {
 # $1 = https port, $2 = http port, $3 = directory with fullchain.pem (trusted here) and privkey.pem
 tls_assertions() {
   local https_port="$1" http_port="$2" certdir="$3"
-  local ca=(--cacert "$certdir/fullchain.pem")
+  # the certificate file also serves as the trust anchor for the checks themselves (never -k)
+  local ca=(--cacert "$certdir/live/$APP/fullchain.pem")
   local name san code location headers certificate
   # the certificate, served for both names (SNI), must cover both names
   for name in "$APP" "$FILES"; do
@@ -131,26 +139,34 @@ tls_assertions() {
     [ "$code" = 301 ] && [ "$location" = "https://${name}/some/path?q=1" ] ||
       die "${name}: expected 301 → https://${name}/some/path?q=1, got ${code} ${location}"
   done
+  # an unknown Host header on :80 must NOT be redirected (host-header injection / open redirect):
+  # the default_server block drops it with 404 instead of echoing $host into a Location header
+  code=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -H "Host: evil.example" "http://127.0.0.1:${http_port}/some/path")
+  [ "$code" = 404 ] || die "an unknown Host on :80 must be dropped (expected 404, got $code) — not redirected to https://evil.example"
 }
 
 tls_check() {
-  local work certdir https_port http_port cid out
+  local work certdir live https_port http_port cid out
   work=$(mktemp -d)
   certdir="$work/certs"
-  mkdir -p "$certdir"
+  live="$certdir/live/$APP" # certbot's layout under the mounted ./certbot/conf: live/<domain>/
+  mkdir -p "$certdir" "$live"
   # a self-signed certificate for both names; trusted by the checks themselves below (never -k).
   # openssl's own errors are kept (a runner without a working openssl must fail loudly, not in chmod)
   if ! openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${APP}" \
       -addext "subjectAltName=DNS:${APP},DNS:${FILES}" \
       -addext "basicConstraints=critical,CA:TRUE" \
-      -keyout "$certdir/privkey.pem" -out "$certdir/fullchain.pem" 2> "$work/openssl.err"; then
+      -keyout "$live/privkey.pem" -out "$live/fullchain.pem" 2> "$work/openssl.err"; then
     cat "$work/openssl.err" >&2
     die "openssl could not generate the test certificate (stderr above)"
   fi
-  [ -s "$certdir/privkey.pem" ] && [ -s "$certdir/fullchain.pem" ] ||
-    die "openssl reported success but a certificate file is missing (ls: $(ls -la "$certdir" 2>&1))"
-  chmod 644 "$certdir"/*.pem
-  chmod 755 "$work" "$certdir" # mktemp -d gives 700; the container must be able to traverse into it
+  [ -s "$live/privkey.pem" ] && [ -s "$live/fullchain.pem" ] ||
+    die "openssl reported success but a certificate file is missing (ls: $(ls -la "$live" 2>&1))"
+  chmod 644 "$live"/*.pem
+  chmod 755 "$work" "$certdir" "$live" # mktemp -d gives 700; the container must be able to traverse into it
+  # the certificate is laid out exactly like certbot writes it under the mounted ./certbot/conf,
+  # which the compose file mounts at /etc/nginx/certs: nginx therefore reads live/<domain>/…,
+  # precisely the paths the TLS template loads (a flat cert here would prove nothing about prod)
   # nginx -t renders the RR_* template and checks every server block (its verdict is on stderr)
   out=$(docker run --rm --add-host api:127.0.0.1 --add-host garage:127.0.0.1 -v "$certdir:/etc/nginx/certs:ro" \
     -e RR_SERVER_NAME="$APP" -e RR_TLS_ENABLED=true "$IMAGE" nginx -t 2>&1 || true)
@@ -167,7 +183,7 @@ tls_check() {
   docker run -d --name "$cid" --add-host api:127.0.0.1 --add-host garage:127.0.0.1 \
     -v "$certdir:/etc/nginx/certs:ro" -p "127.0.0.1:${https_port}:443" -p "127.0.0.1:${http_port}:80" \
     -e RR_SERVER_NAME="$APP" -e RR_TLS_ENABLED=true "$IMAGE" > /dev/null
-  wait_http "https://${APP}:${https_port}/healthz" 200 30 --cacert "$certdir/fullchain.pem" --resolve "${APP}:${https_port}:127.0.0.1" || {
+  wait_http "https://${APP}:${https_port}/healthz" 200 30 --cacert "$live/fullchain.pem" --resolve "${APP}:${https_port}:127.0.0.1" || {
     diagnose "$cid" "$https_port"
     die "the TLS server did not answer /healthz with a trusted certificate within 30 s"
   }

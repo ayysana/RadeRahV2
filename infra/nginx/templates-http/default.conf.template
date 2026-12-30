@@ -1,4 +1,4 @@
-# RadeRah web — plain HTTP server block (local/CI only; production uses templates-tls).
+# RadeRah web — plain HTTP server block (first deploy / TLS issuance / local / CI only).
 upstream raderah_api {
   server api:4000 fail_timeout=5s max_fails=3;
   keepalive 32;
@@ -8,6 +8,10 @@ server {
   listen 80;
   listen [::]:80;
   server_name ${RR_SERVER_NAME};
+  # ACME http-01 challenge answers before anything else: the first certificate is issued while
+  # the site still runs in HTTP mode (docs/deployment.md — otherwise the SPA would answer the
+  # challenge and Let's Encrypt validation fails). certbot serves /var/www/certbot.
+  location /.well-known/acme-challenge/ { root /var/www/certbot; }
   include /etc/nginx/snippets/locations.conf;
 }
 
@@ -20,6 +24,8 @@ server {
   listen 80;
   listen [::]:80;
   server_name files.${RR_SERVER_NAME};
+  # the certificate covers files.<domain> too: its http-01 challenge must be answered here, not proxied
+  location /.well-known/acme-challenge/ { root /var/www/certbot; }
   location / {
     limit_req zone=files burst=40 nodelay;
     proxy_pass http://raderah_garage;
