@@ -142,7 +142,7 @@ export class OrdersService {
     if (!order || order.userId !== userId) throw notFound("سفارش");
     // a paid order whose enrolment is missing (e.g. the process stopped between payment and
     // delivery) is completed the moment its owner looks at it
-    if (order.status === "PAID") await this.deliver(order);
+    if (order.status === "PAID") await this.deliver(order); // only paid orders deliver (deliver checks again)
     return toOrderDto(order);
   }
 
@@ -246,25 +246,34 @@ export class OrdersService {
     const locked = (
       await tx.$queryRaw<Order[]>`SELECT * FROM "orders" WHERE "id" = ${orderId} FOR UPDATE`
     )[0];
-    if (!locked || locked.status === "REFUNDED") return null;
-    if (locked.status !== "PAID") {
+    if (!locked) return null;
+    const buyerInfo = { buyerName: buyer.name, buyerPhoneEnc: buyer.phoneEnc };
+    if (locked.status !== "PAID" && locked.status !== "REFUNDED") {
       await tx.order.update({ where: { id: orderId }, data: { status: "PAID", paidWith, paidAt: now } });
+      // one invoice per payment (a second payment for the same order gets its own invoice)
+      return this.invoices.issue(tx, {
+        kind: "PURCHASE",
+        userId: locked.userId,
+        amountToman: locked.totalToman,
+        orderId,
+        paymentId,
+        ...buyerInfo,
+        items: orderItems(locked.items),
+      });
     }
-    // one invoice per payment (a second payment for the same order gets its own invoice)
-    return this.invoices.issue(tx, {
-      kind: "PURCHASE",
-      userId: locked.userId,
-      amountToman: locked.totalToman,
-      orderId,
-      paymentId,
-      buyerName: buyer.name,
-      buyerPhoneEnc: buyer.phoneEnc,
-      items: orderItems(locked.items),
-    });
+    // The order was already paid (or refunded) when the gateway verified this payment: the
+    // learner's money must not disappear — it comes back to the wallet with a TOPUP invoice.
+    // (locked.totalToman is the order price; the payment amount is what the gateway verified.)
+    return { creditToman: true, userId: locked.userId, orderId };
   }
 
-  /** Enrols the learner in every course of a paid order; safe to repeat. True when all are active. */
-  async deliver(order: Pick<Order, "id" | "userId" | "items">): Promise<boolean> {
+  /**
+   * Enrols the learner in every course of a paid order; safe to repeat. True when all are active.
+   * Only a PAID order delivers — a refunded or cancelled one never re-opens access, whatever
+   * payment row points at it.
+   */
+  async deliver(order: Pick<Order, "id" | "userId" | "items" | "status">): Promise<boolean> {
+    if (order.status !== "PAID") return false;
     let active = 0;
     for (const item of orderItems(order.items)) {
       try {
@@ -284,9 +293,10 @@ export class OrdersService {
    * (reconcile re-delivering a paid order) only notifies when none was sent since the payment.
    */
   async notifyDelivered(
-    order: Pick<Order, "id" | "userId" | "items" | "paidAt">,
+    order: Pick<Order, "id" | "userId" | "items" | "paidAt" | "status">,
     fresh = false,
   ): Promise<void> {
+    if (order.status !== "PAID") return;
     if (!fresh) {
       const already = await this.prisma.notification.findFirst({
         where: {
@@ -322,7 +332,7 @@ export class OrdersService {
   async deliverPending(): Promise<number> {
     const recent = await this.prisma.order.findMany({
       where: { status: "PAID", paidAt: { gte: new Date(Date.now() - 7 * 86_400_000) } },
-      select: { id: true, userId: true, items: true, paidAt: true },
+      select: { id: true, userId: true, items: true, paidAt: true, status: true },
     });
     let fixed = 0;
     for (const order of recent) {

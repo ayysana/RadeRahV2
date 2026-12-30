@@ -126,7 +126,10 @@ concurrent callbacks, reconcile ticks and manual checks therefore settle a payme
 | `mail_logs` | **One row per e-mail attempt** for a notification: `toEnc` (sealed recipient), `subject`, `status` (`PENDING` \| `SENT` \| `FAILED`), `attempts`, `error`, `sentAt`. CHECKs: a `SENT` row has `sentAt`, a `FAILED` row has an `error`. `SENT` is written only from the provider's confirmation. FK to notifications `ON DELETE SET NULL`, to users `CASCADE`; index `(status, updatedAt)` for the retry job. |
 | `contact_messages` | Public "ارتباط با ما" submissions: `name`, sealed `emailEnc` / `phoneEnc` (E.164; CHECK: at least one), `subject`, `body` (CHECK 10–4000), `status` (`NEW` \| `READ` \| `ARCHIVED`), `readAt`, `ip`, `userAgent`. |
 
-Migration: `20261230130000_notifications` (3 enums, 3 tables, CHECK constraints, FKs, indexes). No speculative tables:
+Migration: `20261230130000_notifications` (3 enums, 3 tables, CHECK constraints, FKs, indexes). `20261230140000_security_review` adds
+`spot_licences.revokeReason` (`enrolment` \| `staff` \| `suspension` — only an enrolment revocation is undone automatically when the
+learner re-enrols) and the `wallet_transactions_append_only` trigger: ledger rows can be added, never changed or removed (corrections are
+reversing entries; an account with a ledger cannot be deleted — suspend it). No speculative tables:
 every column here is read by the notifications UI, the mail retry job or the inbox.
 
 ## 5. Transactions

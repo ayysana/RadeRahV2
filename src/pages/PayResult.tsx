@@ -29,7 +29,7 @@ export default function PayResult() {
     if (!ready || !user || !paymentId || error) return;
     let cancelled = false;
     setView("loading");
-    api<PaymentDto>(`payments/${paymentId}`)
+    api<PaymentDto>(`payments/${encodeURIComponent(paymentId)}`)
       .then((p) => {
         if (cancelled) return;
         setPayment(p);
@@ -51,10 +51,11 @@ export default function PayResult() {
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const checkAgain = async () => {
+    if (!paymentId) return;
     setChecking(true);
     setMessage(null);
     try {
-      const p = await api<PaymentDto>(`payments/${paymentId}/check`, { method: "POST", body: {} });
+      const p = await api<PaymentDto>(`payments/${encodeURIComponent(paymentId)}/check`, { method: "POST", body: {} });
       setPayment(p);
       setView(p.status === "PAID" ? "paid" : p.status === "PENDING" ? "pending" : "failed");
     } catch (e) {

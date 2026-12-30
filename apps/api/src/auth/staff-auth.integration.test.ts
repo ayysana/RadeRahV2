@@ -15,6 +15,7 @@ import { RateLimitService } from "../ratelimit/index.js";
 import { type MockSmsProvider, SmsService } from "../sms/index.js";
 import { sha256 } from "../common/crypto.js";
 import { hashPassword } from "./password.js";
+import { normalizeRecoveryCode } from "./mfa.service.js";
 
 const ORIGIN = "http://localhost:3000";
 const PASSWORD = "Correct-Horse-9";
@@ -202,6 +203,9 @@ describe("staff invitation + enrollment", () => {
     const codes = await prisma.mfaRecoveryCode.findMany();
     expect(codes).toHaveLength(10);
     for (const code of codes) expect(code.codeHash).toMatch(/^[0-9a-f]{64}$/);
+    // keyed hashes: a database leak alone cannot be brute-forced into a usable second factor
+    for (const displayed of confirmed.body.data.recoveryCodes as string[])
+      expect(codes.map((c) => c.codeHash)).not.toContain(sha256(normalizeRecoveryCode(displayed)));
     expect(JSON.stringify(codes)).not.toContain(confirmed.body.data.recoveryCodes[0]);
     await flushAudit();
     expect(
@@ -306,21 +310,31 @@ describe("staff sign-in", () => {
     expect(again.status).toBe(400);
   });
 
-  it("locks the account after repeated failures (423 + Retry-After) until the lock expires", async () => {
+  it("locks the account after repeated failures without revealing anything to a stranger (423 only with the right password)", async () => {
     const { user } = await seedStaff("lock@example.com", "ADMIN");
-    for (let i = 0; i < 4; i++)
-      expect(
-        (await post("/staff/auth/login").send({ email: "lock@example.com", password: "wrong" })).status,
-      ).toBe(401);
-    const locked = await post("/staff/auth/login").send({ email: "lock@example.com", password: "wrong" });
-    expect(locked.status).toBe(423);
-    expect(locked.body.error.code).toBe(ApiErrorCode.ACCOUNT_LOCKED);
-    expect(locked.body.error.details.retryAfterSeconds).toBeGreaterThan(60);
-    expect(Number(locked.headers["retry-after"])).toBeGreaterThan(60);
-    // the right password does not bypass an active lock
-    expect(
-      (await post("/staff/auth/login").send({ email: "lock@example.com", password: PASSWORD })).status,
-    ).toBe(423);
+    const attempt = (password: string) => post("/staff/auth/login").send({ email: "lock@example.com", password });
+    const unknown = await post("/staff/auth/login").send({ email: "nobody@example.com", password: "wrong" });
+    for (let i = 0; i < 4; i++) expect((await attempt("wrong")).status).toBe(401);
+    // the fifth failure locks the account — but the answer is the same generic 401 as for an unknown account
+    const locked = await attempt("wrong");
+    expect(locked.status).toBe(401);
+    const { requestId: _r1, ...generic } = unknown.body.error;
+    const { requestId: _r2, ...got } = locked.body.error;
+    void _r1;
+    void _r2;
+    // identical wording and code for a locked account and an unknown one (requestId aside)
+    expect(got).toEqual(generic);
+    expect(got).toEqual({ code: ApiErrorCode.UNAUTHENTICATED, message: "ایمیل یا رمز عبور نادرست است." });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).lockedUntil).toBeInstanceOf(Date);
+    // more wrong passwords during the lock: still the generic 401, the lock stays
+    expect((await attempt("wrong")).status).toBe(401);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).lockedUntil).toBeInstanceOf(Date);
+    // the right password does not bypass an active lock — now the lock is this person's business
+    const right = await attempt(PASSWORD);
+    expect(right.status).toBe(423);
+    expect(right.body.error.code).toBe(ApiErrorCode.ACCOUNT_LOCKED);
+    expect(right.body.error.details.retryAfterSeconds).toBeGreaterThan(60);
+    expect(Number(right.headers["retry-after"])).toBeGreaterThan(60);
     await prisma.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(Date.now() - 1000) } });
     expect(
       (await post("/staff/auth/login").send({ email: "lock@example.com", password: PASSWORD })).status,
@@ -328,6 +342,23 @@ describe("staff sign-in", () => {
     const db = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(db.failedLoginCount).toBe(0);
     expect(db.lockedUntil).toBeNull();
+  });
+
+  it("a suspended account is not revealed by a wrong password either (403 only after the password is proven)", async () => {
+    const { user } = await seedStaff("suspended@example.com", "ADMIN");
+    await prisma.user.update({ where: { id: user.id }, data: { status: "SUSPENDED" } });
+    const wrong = await post("/staff/auth/login").send({ email: "suspended@example.com", password: "wrong" });
+    expect(wrong.status).toBe(401);
+    const unknown = await post("/staff/auth/login").send({ email: "ghost@example.com", password: "wrong" });
+    const strip = (e: Record<string, unknown>) => {
+      const { requestId: _r, ...rest } = e;
+      void _r;
+      return rest;
+    };
+    expect(strip(wrong.body.error)).toEqual(strip(unknown.body.error));
+    expect(strip(wrong.body.error)).toEqual({ code: ApiErrorCode.UNAUTHENTICATED, message: "ایمیل یا رمز عبور نادرست است." });
+    const right = await post("/staff/auth/login").send({ email: "suspended@example.com", password: PASSWORD });
+    expect(right.status).toBe(403);
   });
 
   it("password change needs the current password and revokes every other session", async () => {
@@ -500,6 +531,15 @@ describe("roles, permissions and administration", () => {
     await signInStudent("09120000009");
     const studentId = (await prisma.user.findFirstOrThrow({ where: { role: "STUDENT" } })).id;
     expect((await withSession(api.post(`/api/v1/users/${studentId}/mfa-reset`), a).send()).status).toBe(400);
+
+    // an ADMIN may reset only an EDITOR's second factor (never a peer's — that would bypass it)
+    const { jar: peer } = await acceptAndEnroll("peer@example.com", "ADMIN");
+    const peerId = (await prisma.user.findFirstOrThrow({ where: { email: fieldCipher.encrypt("peer@example.com") } })).id;
+    const { userId: editorId } = await acceptAndEnroll("ed@example.com", "EDITOR");
+    expect((await withSession(api.post(`/api/v1/users/${peerId}/mfa-reset`), admin).send()).status).toBe(403);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: peerId } })).mfaEnabled).toBe(true);
+    expect((await withSession(api.post(`/api/v1/users/${editorId}/mfa-reset`), admin).send()).status).toBe(200);
+    void peer;
   });
 
   it("invitations: role scope, one pending per address, mail link, revoke", async () => {

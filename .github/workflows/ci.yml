@@ -1,6 +1,7 @@
 # RadeRah CI — runs on every push and pull request (development happens on work/raderah-complete-platform).
 # Jobs: lockfile sync → static checks → production builds → API tests on real PostgreSQL 18 / Redis / Garage
 #       → web tests → Docker images + compose validation → dependency audit. E2E (Playwright) is added in Phase 9.
+# Actions are pinned to commit SHAs (comments keep the version visible; Dependabot proposes updates).
 name: CI
 
 on:
@@ -36,8 +37,8 @@ lockfile:
     sha: ${{ steps.commit.outputs.sha }}
   runs-on: ubuntu-24.04
   steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: ${{ env.NODE_VERSION }}
         cache: npm
@@ -62,10 +63,10 @@ lockfile:
     if: always() && needs.lockfile.result != 'failure'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -82,10 +83,10 @@ lockfile:
     if: always() && needs.lockfile.result != 'failure'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -104,7 +105,7 @@ lockfile:
           grep -q "رَدِ راه" dist/index.html
           ls dist/assets/index-*.css
           ls dist/assets/index-*.js
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-output
           path: |
@@ -156,10 +157,10 @@ lockfile:
       S3_SECRET_ACCESS_KEY: ci-only-secret-key-for-garage-tests
       S3_BUCKET: raderah-ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -216,10 +217,10 @@ lockfile:
     if: always() && needs.lockfile.result != 'failure'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -233,7 +234,7 @@ lockfile:
     if: always() && needs.lockfile.result != 'failure'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
       - name: Build API runtime image
@@ -270,17 +271,17 @@ lockfile:
     runs-on: ubuntu-24.04
     continue-on-error: true # upstream advisories are reported as an artifact + summary, never hidden
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.lockfile.outputs.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: npm audit (all installed dependencies)
         run: npm audit --json > audit.json || true
       - name: Summary
         run: node scripts/audit-summary.mjs audit.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: npm-audit
           path: audit.json

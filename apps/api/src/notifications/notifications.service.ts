@@ -82,6 +82,10 @@ export const maskEmail = (email: string): string => {
   return `${local[0]}***${local.at(-1)}@${domain}`;
 };
 
+/** e-mail addresses inside free text (SMTP replies echo them) are masked before storage/logging. */
+export const maskEmails = (text: string): string =>
+  text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => maskEmail(m));
+
 const safeMask = (cipher: FieldCipher, sealed: string): string => {
   try {
     return maskEmail(cipher.decrypt(sealed));
@@ -188,21 +192,29 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     while (this.inflight.size) await Promise.all([...this.inflight]).catch(() => undefined);
   }
 
-  /** One attempt (or a retry) for one notification's e-mail; never throws into the business flow. */
-  private async sendFor(notification: Notification, previous?: MailLog): Promise<void> {
+  /**
+   * One attempt (or a retry) for one notification's e-mail; never throws into the business flow.
+   * A notification has one delivery row: it is created on the first attempt (or beforehand, by a
+   * broadcast) and every further attempt is counted on it.
+   */
+  private async sendFor(notification: Notification): Promise<void> {
+    let log = await this.prisma.mailLog.findFirst({
+      where: { notificationId: notification.id },
+      orderBy: { createdAt: "desc" },
+    });
     const to = await this.emailAddress(notification.userId);
     if (!to) {
-      if (previous)
+      if (log)
         await this.prisma.mailLog.update({
-          where: { id: previous.id },
+          where: { id: log.id },
           data: { status: "FAILED", error: "no e-mail address" },
         });
       return;
     }
-    const attempts = (previous?.attempts ?? 0) + 1;
-    const log = previous
+    const attempts = (log?.attempts ?? 0) + 1;
+    log = log
       ? await this.prisma.mailLog.update({
-          where: { id: previous.id },
+          where: { id: log.id },
           data: { attempts, status: "PENDING", error: null, updatedAt: new Date() },
         })
       : await this.prisma.mailLog.create({
@@ -229,9 +241,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       if (result.status === "SENT") {
         status = "SENT";
         sentAt = new Date();
-      } else error = (result.error ?? "provider did not confirm").slice(0, 200);
+      } else error = maskEmails(result.error ?? "provider did not confirm").slice(0, 200);
     } catch (e) {
-      error = ((e as Error)?.message ?? "mail error").slice(0, 200);
+      error = maskEmails((e as Error)?.message ?? "mail error").slice(0, 200);
     }
     await this.prisma.mailLog.update({
       where: { id: log.id },
@@ -241,7 +253,45 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       this.log.warn(`mail for notification ${notification.id} not sent (attempt ${attempts}): ${error}`);
   }
 
-  /** Periodic retry of undelivered mail (each instance; idempotent per row). */
+  /**
+   * Broadcasts write their delivery rows up front (status PENDING, no attempt yet), so a restart
+   * loses nothing: whatever the background loop does not finish is picked up by `retryMail`.
+   */
+  private async enqueueMail(rows: Notification[]): Promise<void> {
+    const addresses = new Map<string, string>();
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(rows.map((r) => r.userId))] } },
+      select: { id: true, email: true },
+    });
+    for (const u of users) {
+      if (!u.email) continue;
+      try {
+        addresses.set(u.id, this.cipher.decrypt(u.email));
+      } catch {
+        /* unreadable sealed address: no mail for this user */
+      }
+    }
+    const data = rows.flatMap((r) => {
+      const to = addresses.get(r.userId);
+      return to
+        ? [
+            {
+              notificationId: r.id,
+              userId: r.userId,
+              toEnc: this.cipher.encrypt(to),
+              subject: `${r.title} — ${APP_NAME}`,
+              attempts: 0,
+            },
+          ]
+        : [];
+    });
+    if (data.length) await this.prisma.mailLog.createMany({ data });
+  }
+
+  /**
+   * Periodic retry of undelivered mail. Each instance claims a row by moving its `updatedAt`
+   * atomically before sending, so two replicas never send the same mail twice.
+   */
   async retryMail(): Promise<{ retried: number }> {
     if (this.running) return { retried: 0 };
     this.running = true;
@@ -257,6 +307,11 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       });
       let retried = 0;
       for (const entry of due) {
+        const claimed = await this.prisma.mailLog.updateMany({
+          where: { id: entry.id, updatedAt: entry.updatedAt, status: { in: ["PENDING", "FAILED"] } },
+          data: { updatedAt: new Date() },
+        });
+        if (!claimed.count) continue; // another instance took it
         const notification = entry.notificationId
           ? await this.prisma.notification.findUnique({ where: { id: entry.notificationId } })
           : null;
@@ -267,7 +322,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           });
           continue;
         }
-        await this.sendFor(notification, entry);
+        await this.sendFor(notification);
         retried += 1;
       }
       return { retried };
@@ -401,11 +456,11 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       req,
     });
     if (email && created.length) {
+      await this.enqueueMail(created);
       // background delivery, one at a time, every attempt logged by `sendFor`
-      const rows = created;
       this.track(
         (async () => {
-          for (const row of rows) {
+          for (const row of created) {
             try {
               await this.sendFor(row);
             } catch (e) {

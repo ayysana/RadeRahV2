@@ -186,6 +186,16 @@ describe("IdpayProvider (v1.1)", () => {
     expect(url).toBe("https://api.idpay.ir/v1.1/payment/verify");
     expect(JSON.parse(init.body as string)).toEqual({ id: "AUTH123", order_id: "RR-ABC123" });
 
+    // the echoed amount (rial) must match OUR toman amount ×10 — otherwise nothing is concluded
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { status: 100, track_id: 560, amount: VERIFY.amountToman * 10 }),
+    );
+    expect(await provider.verify(VERIFY)).toEqual({ outcome: "PAID", reference: "560" });
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { status: 100, track_id: 561, amount: VERIFY.amountToman * 10 - 1000 }),
+    );
+    expect(await provider.verify(VERIFY)).toEqual({ outcome: "ERROR", detail: "amount mismatch" });
+
     fetchMock.mockResolvedValue(jsonResponse(200, { status: 200, track_id: 556 }));
     expect(await provider.verify(VERIFY)).toEqual({ outcome: "ALREADY_VERIFIED", reference: "556" });
     fetchMock.mockResolvedValue(jsonResponse(200, { status: 101, track_id: 557 }));

@@ -111,9 +111,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     res.status(status).json(body);
 
     if (status >= 500) {
-      this.logger.error(`${req?.method} ${req?.url} → ${status} ${code} [${requestId}] ${message}`, stack);
+      this.logger.error(`${req?.method} ${req?.url?.split("?")[0]} → ${status} ${code} [${requestId}] ${message}`, stack);
     } else {
-      this.logger.warn?.(`${req?.method} ${req?.url} → ${status} ${code} [${requestId}] ${message}`);
+      this.logger.warn?.(`${req?.method} ${req?.url?.split("?")[0]} → ${status} ${code} [${requestId}] ${message}`);
     }
   }
 }

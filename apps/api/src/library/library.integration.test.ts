@@ -164,6 +164,19 @@ describe("files library", () => {
     expect(detail.body.data).toMatchObject({ id: created.body.data.id, externalUrl: "https://example.com/jozve.pdf", visibility: "PUBLIC" });
     expect((await api.get("/api/v1/files/no-such-file/detail")).status).toBe(401);
 
+    // the update path keeps the same rule as creation: http(s) only
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "ftp://files.example/x"])
+      expect((await withSession(api.patch(`/api/v1/files/${created.body.data.id}`), editor).send({ externalUrl: bad })).status).toBe(400);
+    expect((await api.get(`/api/v1/files/${created.body.data.id}/download`).redirects(0)).headers.location).toBe("https://example.com/jozve.pdf");
+
+    // an uploaded file's type/size/format describe its bytes and cannot be rewritten through the edit form
+    const uploaded = await withSession(api.post("/api/v1/files/upload?fileName=a.pdf&title=جزوه&category=انتقال قدرت&format=PDF"), editor).send(Buffer.from("%PDF-1.4 test"));
+    expectStatus(uploaded, 200);
+    const before = await prisma.storedFile.findUniqueOrThrow({ where: { id: uploaded.body.data.id } });
+    const edited = await withSession(api.patch(`/api/v1/files/${uploaded.body.data.id}`), editor).send({ title: "جزوهٔ جدید", mimeType: "text/html", sizeBytes: 1, format: "HTML" });
+    expectStatus(edited, 200);
+    expect(edited.body.data).toMatchObject({ title: "جزوهٔ جدید", format: "PDF", mimeType: before.mimeType, sizeBytes: before.sizeBytes });
+
     const renamed = await withSession(api.patch(`/api/v1/files/${created.body.data.id}`), editor).send({ title: "جزوهٔ ویرایش‌شده" });
     expect(renamed.body.data.title).toBe("جزوهٔ ویرایش‌شده");
     expectStatus(await withSession(api.delete(`/api/v1/files/${created.body.data.id}`), editor).send(), 200);

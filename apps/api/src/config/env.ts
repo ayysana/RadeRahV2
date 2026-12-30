@@ -284,6 +284,14 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
   if (env.PAYMENT_PROVIDER === "idpay" && !env.IDPAY_BASE_URL.startsWith("https://")) {
     ctx.addIssue({ code: "custom", path: ["IDPAY_BASE_URL"], message: "production requires an https:// IDPAY_BASE_URL" });
   }
+  if (env.COOKIE_DOMAIN) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["COOKIE_DOMAIN"],
+      message:
+        "production must leave COOKIE_DOMAIN empty: the SPA and the API share one host (bundled nginx) and session cookies are host-only `__Host-`",
+    });
+  }
   if (!env.TRUST_PROXY) {
     ctx.addIssue({
       code: "custom",

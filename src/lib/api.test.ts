@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, apiPaged, apiUrl, cookieValue, CSRF_COOKIE } from "./api";
+import { ApiError, api, apiPaged, apiUrl, cookieValue, csrfCookieValue, CSRF_COOKIE, HOST_CSRF_COOKIE } from "./api";
 
 const OK = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });
 const FAIL = (status: number, error: Record<string, unknown>) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
@@ -52,6 +52,20 @@ describe("api client", () => {
     // error envelopes still reject like `api`
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(FAIL(403, { code: "FORBIDDEN", message: "نه" })));
     expect(await rejection(apiPaged("admin/reviews"))).toBeInstanceOf(ApiError);
+  });
+
+  it("reads the CSRF cookie under either name (production: __Host-, development: plain)", () => {
+    document.cookie = `${CSRF_COOKIE}=; max-age=0; path=/`;
+    document.cookie = `${HOST_CSRF_COOKIE}=; max-age=0; path=/`;
+    expect(csrfCookieValue()).toBeUndefined();
+    document.cookie = `${CSRF_COOKIE}=plain-1; path=/`;
+    expect(csrfCookieValue()).toBe("plain-1");
+    // `__Host-` cookies exist only with Secure (production HTTPS); jsdom honours that rule,
+    // so when it refuses to store one here, the plain fallback is what the client reads
+    document.cookie = `${HOST_CSRF_COOKIE}=host-1; Secure; path=/`;
+    expect(csrfCookieValue()).toBe(cookieValue(HOST_CSRF_COOKIE) ? "host-1" : "plain-1");
+    document.cookie = `${HOST_CSRF_COOKIE}=; max-age=0; Secure; path=/`;
+    expect(csrfCookieValue()).toBe("plain-1");
   });
 
   it("attaches the CSRF double-submit token only to state-changing requests", async () => {

@@ -34,6 +34,8 @@ export class ApiError extends Error {
 }
 
 export const CSRF_COOKIE = "raderah_csrf";
+/** production (HTTPS, one host) issues `__Host-` cookies; the API picks the scheme, the web reads both */
+export const HOST_CSRF_COOKIE = "__Host-raderah_csrf";
 export const SESSION_COOKIE = "raderah_session";
 
 export const cookieValue = (name: string): string | undefined => {
@@ -41,6 +43,10 @@ export const cookieValue = (name: string): string | undefined => {
   const hit = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith(prefix));
   return hit ? decodeURIComponent(hit.slice(prefix.length)) : undefined;
 };
+
+/** the CSRF token cookie: `__Host-raderah_csrf` (production) or `raderah_csrf` (development) */
+export const csrfCookieValue = (): string | undefined =>
+  cookieValue(HOST_CSRF_COOKIE) ?? cookieValue(CSRF_COOKIE);
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -85,7 +91,7 @@ export async function envelope<T>(path: string, options: RequestOptions = {}): P
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (!SAFE_METHODS.has(method)) {
-    const csrf = cookieValue(CSRF_COOKIE);
+    const csrf = csrfCookieValue();
     if (csrf) headers["x-csrf-token"] = csrf;
   }
   let res: Response;
@@ -122,7 +128,7 @@ export async function envelope<T>(path: string, options: RequestOptions = {}): P
 export async function uploadRaw<T>(path: string, data: ArrayBuffer | Blob, contentType: string): Promise<T> {
   const method = "POST";
   const headers: Record<string, string> = { Accept: "application/json", "Content-Type": contentType };
-  const csrf = cookieValue(CSRF_COOKIE);
+  const csrf = csrfCookieValue();
   if (csrf) headers["x-csrf-token"] = csrf;
   let res: Response;
   try {

@@ -9,6 +9,7 @@ import {
   walletAdjustSchema,
   orderRefundSchema,
   searchSchema,
+  hasPermission,
   type OrderCreateInput,
   type OrderQuery,
   type OrderRefundInput,
@@ -119,6 +120,8 @@ export class PaymentsController {
     const payment = await this.paymentsSvc.findByAuthority(params.authority);
     if (!payment) throw notFound("پرداخت");
     fake.setOutcome(params.authority, params.outcome === "pay" ? "PAID" : "UNPAID");
+    // the bank page "belongs" to the payment's gateway, whatever was initiated since
+    fake.name = payment.gateway.toLowerCase() as "zarinpal" | "idpay";
     const paramsQuery = params.outcome === "pay" ? "Status=OK" : "Status=NOK";
     const query =
       fake.name === "zarinpal"
@@ -218,7 +221,12 @@ export class MeBillingController {
   @Get("invoices/:id")
   async invoice(@Param(zodPipe(idParams)) params: { id: string }, @CurrentUser() actor: PrincipalUser) {
     const invoice = await this.invoiceSvc.get(params.id);
-    if (invoice.userId !== actor.userId && actor.role === "STUDENT") throw notFound("صورتحساب");
+    // owner, or staff with `finance.read` (an editor gets the same 404 as a stranger)
+    if (
+      invoice.userId !== actor.userId &&
+      !(actor.role !== "STUDENT" && hasPermission(actor.role, "finance.read"))
+    )
+      throw notFound("صورتحساب");
     return ok(invoice);
   }
 }

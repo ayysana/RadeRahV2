@@ -128,7 +128,11 @@ export class CatalogService {
     page: number,
     pageSize: number,
   ): Promise<{ items: ReviewDto[]; meta: PageMeta }> {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId }, select: { id: true } });
+    // same visibility as the course page: drafts/archived courses do not exist here
+    const course = await this.prisma.course.findFirst({
+      where: { ...VISIBLE_COURSE, id: courseId },
+      select: { id: true },
+    });
     if (!course) throw notFound("دوره");
     const where: Prisma.ReviewWhereInput = { courseId, status: "APPROVED" };
     const { skip, take } = skipTake(page, pageSize);

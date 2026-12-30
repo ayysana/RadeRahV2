@@ -405,14 +405,15 @@ export class LearningService {
   }
 
   // ---------- reviews ----------
+  /** Reviews need a live enrolment (not cancelled) in a course that is visible now. */
   private async assertEnrolled(userId: string, courseId: string): Promise<void> {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId }, select: { id: true } });
-    if (!course) throw notFound("دوره");
+    await this.visibleCourse(courseId); // 404 for drafts/archived
     const enrollment = await this.prisma.enrollment.findUnique({
       where: { userId_courseId: { userId, courseId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (!enrollment) throw forbidden("فقط دانش‌آموزان ثبت‌نام‌شده در این دوره می‌توانند نظر بدهند.");
+    if (!enrollment || (enrollment.status !== "ACTIVE" && enrollment.status !== "COMPLETED"))
+      throw forbidden("فقط دانش‌آموزان ثبت‌نام‌شده در این دوره می‌توانند نظر بدهند.");
   }
 
   /** One review per student per course; every (re)submission goes back to PENDING. */

@@ -22,8 +22,8 @@
     "test:cov": "node scripts/test.mjs --coverage"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.954.0",
-    "@aws-sdk/s3-request-presigner": "3.954.0",
+    "@aws-sdk/client-s3": "3.1199.0",
+    "@aws-sdk/s3-request-presigner": "3.1199.0",
     "@nestjs/common": "12.8.0",
     "@nestjs/config": "12.1.2",
     "@nestjs/core": "12.8.0",

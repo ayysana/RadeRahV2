@@ -100,12 +100,21 @@ const SECRET_KEYS = /secret|password|token|code|otp|apikey|api_key|authorization
 /** Masks phone numbers / e-mails inside metadata strings and drops secret-looking keys. */
 export const sanitizeMetadata = (meta?: Record<string, unknown>): Prisma.InputJsonValue | undefined => {
   if (!meta) return undefined;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(meta)) {
-    if (SECRET_KEYS.test(k)) continue;
-    out[k] = typeof v === "string" ? maskString(v) : (v ?? null);
-  }
-  return out as Prisma.InputJsonValue;
+  // strings are masked, secret-looking keys dropped — at every depth
+  const clean = (value: unknown, depth: number): unknown => {
+    if (typeof value === "string") return maskString(value);
+    if (value === null || value === undefined || typeof value !== "object") return value ?? null;
+    if (depth > 3) return "[deep]";
+    if (Array.isArray(value)) return value.map((v) => clean(v, depth + 1));
+    if (value instanceof Date) return value.toISOString();
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_KEYS.test(k)) continue;
+      out[k] = clean(v, depth + 1);
+    }
+    return out;
+  };
+  return clean(meta, 0) as Prisma.InputJsonValue;
 };
 
 const maskString = (s: string): string => {

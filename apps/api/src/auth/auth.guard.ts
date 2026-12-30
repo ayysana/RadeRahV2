@@ -1,4 +1,4 @@
-import { Injectable, type CanActivate, type ExecutionContext } from "@nestjs/common";
+import { Injectable, Logger, type CanActivate, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { Response } from "express";
 import {
@@ -11,7 +11,12 @@ import {
 } from "@raderah/shared";
 import { ApiError } from "../common/errors.js";
 import { safeEqual, sha256 } from "../common/crypto.js";
-import { CSRF_COOKIE, CSRF_HEADER, ORIGIN_EXEMPT_PREFIXES } from "./auth.constants.js";
+import {
+  CSRF_COOKIE,
+  CSRF_HEADER,
+  HOST_CSRF_COOKIE,
+  ORIGIN_EXEMPT_PREFIXES,
+} from "./auth.constants.js";
 import { type PrincipalUser, type RequestWithAuth } from "./principal.js";
 import { SessionService, sessionTokenFrom } from "./session.service.js";
 import { AppConfigService } from "../config/index.js";
@@ -72,6 +77,20 @@ export class AuthGuard implements CanActivate {
     ]);
     const req = ctx.switchToHttp().getRequest<RequestWithAuth>();
     const res = ctx.switchToHttp().getResponse<Response>();
+    if (isPublic) {
+      // a route cannot be public and restricted at the same time: fail closed on the misconfiguration
+      const declared = [
+        ...["auth:permissions", "auth:roles", "auth:kinds"].map((k) =>
+          this.reflector.getAllAndOverride<unknown[]>(k, [ctx.getHandler(), ctx.getClass()]),
+        ),
+      ].filter(Boolean);
+      if (declared.length) {
+        new Logger("AuthGuard").error(
+          `${req.method} ${req.url.split("?")[0]}: @Public() combined with a restriction — denied`,
+        );
+        throw new ApiError(ApiErrorCode.FORBIDDEN, "این مسیر به‌درستی پیکربندی نشده است.");
+      }
+    }
     const token = sessionTokenFrom(req);
     const resolved = await this.sessions.resolve(token);
     if (resolved) {
@@ -117,7 +136,7 @@ export class AuthGuard implements CanActivate {
     // CSRF: state-changing requests must present the session-bound token (header == readable cookie == session hash)
     if (!SAFE_METHODS.has(req.method)) {
       const header = req.headers[CSRF_HEADER];
-      const cookie = req.cookies?.[CSRF_COOKIE];
+      const cookie = req.cookies?.[HOST_CSRF_COOKIE] ?? req.cookies?.[CSRF_COOKIE];
       const headerValue = Array.isArray(header) ? header[0] : header;
       if (
         !headerValue ||

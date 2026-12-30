@@ -63,7 +63,11 @@ export class AppConfigService {
   get cookieSecure(): boolean {
     return this.isProduction;
   }
+  /** Production = HTTPS on one host → `__Host-` cookies without any Domain attribute. */
+  get cookieHostOnly(): boolean {
+    return this.isProduction;
+  }
   get cookieDomain(): string | undefined {
-    return this.env.COOKIE_DOMAIN || undefined;
+    return this.cookieHostOnly ? undefined : this.env.COOKIE_DOMAIN || undefined;
   }
 }

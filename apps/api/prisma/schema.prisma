@@ -453,6 +453,8 @@ model SpotLicence {
   attempts     Int               @default(0)
   issuedAt     DateTime?
   revokedAt    DateTime?
+  /// چرا لغو شد: enrolment | staff | suspension — فقط «enrolment» با ثبت‌نام دوباره خودکار برمی‌گردد
+  revokeReason String?           @db.VarChar(40)
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @default(now()) @updatedAt
 

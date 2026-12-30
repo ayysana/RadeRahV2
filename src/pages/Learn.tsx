@@ -379,7 +379,7 @@ export function ArticleDetail() {
     setFull(null);
     setMissing(false);
     if (!id) return;
-    api<ArticleDto>(`articles/${id}`)
+    api<ArticleDto>(`articles/${encodeURIComponent(id)}`)
       .then((d) => { if (alive) setFull(toArticle(d)); })
       .catch(() => { if (alive) setMissing(true); });
     return () => { alive = false; };

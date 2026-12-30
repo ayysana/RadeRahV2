@@ -85,21 +85,11 @@ export class StaffAuthService {
       });
       throw invalidCredentials();
     }
-    if (user.status !== "ACTIVE") throw forbidden("این حساب مسدود شده است.");
+    // The password is checked first: a locked or suspended account is only revealed to someone
+    // who proves they know it. A stranger gets the same generic 401 whether the account exists,
+    // is suspended or is locked — and a wrong password on a locked account keeps the lock.
     const now = Date.now();
-    if (user.lockedUntil && user.lockedUntil.getTime() > now) {
-      this.audit.log({
-        action: AuditAction.AUTH_STAFF_LOCKED,
-        actorId: user.id,
-        actorName: user.fullName,
-        entityType: "user",
-        entityId: user.id,
-        metadata: { reason: "locked_account" },
-        req,
-      });
-      throw this.lockedUntilError(user.lockedUntil);
-    }
-
+    const lockedNow = !!user.lockedUntil && user.lockedUntil.getTime() > now;
     const ok = await verifyPassword(user.passwordHash, password);
     if (!ok) {
       // an expired lock starts counting from zero again
@@ -109,19 +99,18 @@ export class StaffAuthService {
         count >= env.LOGIN_MAX_FAILURES ? new Date(now + env.LOGIN_LOCK_MINUTES * 60_000) : null;
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { failedLoginCount: count, lockedUntil },
+        data: { failedLoginCount: count, lockedUntil: lockedNow ? user.lockedUntil : lockedUntil },
       });
-      if (lockedUntil) {
+      if (lockedUntil || lockedNow) {
         this.audit.log({
           action: AuditAction.AUTH_STAFF_LOCKED,
           actorId: user.id,
           actorName: user.fullName,
           entityType: "user",
           entityId: user.id,
-          metadata: { failures: count },
+          metadata: { failures: count, kept: lockedNow },
           req,
         });
-        throw this.lockedUntilError(lockedUntil);
       }
       this.audit.log({
         action: AuditAction.AUTH_STAFF_LOGIN_FAILED,
@@ -129,11 +118,24 @@ export class StaffAuthService {
         actorName: user.fullName,
         entityType: "user",
         entityId: user.id,
-        metadata: { reason: "password", failures: count },
+        metadata: { reason: lockedNow ? "locked_account" : "password", failures: count },
         req,
       });
-      // identical wording for known/unknown accounts (no enumeration oracle); the count lives in the audit row
+      // identical wording for known/unknown/locked/suspended accounts (no enumeration oracle)
       throw invalidCredentials();
+    }
+    if (user.status !== "ACTIVE") throw forbidden("این حساب مسدود شده است.");
+    if (lockedNow) {
+      this.audit.log({
+        action: AuditAction.AUTH_STAFF_LOCKED,
+        actorId: user.id,
+        actorName: user.fullName,
+        entityType: "user",
+        entityId: user.id,
+        metadata: { reason: "locked_account" },
+        req,
+      });
+      throw this.lockedUntilError(user.lockedUntil!);
     }
 
     await this.prisma.user.update({

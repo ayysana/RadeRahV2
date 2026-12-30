@@ -302,6 +302,13 @@ export class UsersService {
   async resetMfa(actor: PrincipalUser, targetId: string, req: RequestInfo): Promise<User> {
     const target = await this.getById(targetId);
     if (target.role === "STUDENT") throw invalid("احراز هویت دو مرحله‌ای فقط برای کارمندان است.");
+    // resetting a second factor opens the account to whoever has the password: only for accounts
+    // the actor could have created anyway (ADMIN → EDITOR; SUPER_ADMIN → anyone)
+    if (actor.role !== "SUPER_ADMIN" && !canAssignRole(actor.role, target.role))
+      throw new ApiError(
+        ApiErrorCode.FORBIDDEN,
+        "تغییر احراز هویت دو مرحله‌ای مدیران فقط توسط مدیر ارشد امکان‌پذیر است.",
+      );
     this.assertCanTouch(actor, target, "احراز هویت دو مرحله‌ای");
     if (target.id === actor.userId)
       throw invalid("غیرفعال‌سازی احراز هویت دو مرحله‌ای برای حساب خودت مجاز نیست.");

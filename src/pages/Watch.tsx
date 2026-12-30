@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import type { CourseItemKind, LessonsDto } from "@raderah/shared";
+import { safeUrl } from "../lib/safeUrl";
 import { fa } from "../lib/data";
 import { ApiError, api } from "../lib/api";
 import { createPlayer, type SpotPlayerHandle } from "../lib/spotplayer";
@@ -157,7 +158,9 @@ export default function Watch() {
   /* ---------- UI ---------- */
   const openLesson = (i: Item) => {
     setCurrentId(i.id);
-    if (i.kind !== "VIDEO" && i.externalUrl) window.open(i.externalUrl, "_blank", "noopener,noreferrer");
+    // only a navigable address is ever opened (never `javascript:` or `data:` from stored content)
+    const url = i.kind !== "VIDEO" ? safeUrl(i.externalUrl) : undefined;
+    if (url) window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const progress = data?.enrollment.progressPct ?? 0;
@@ -250,7 +253,7 @@ export default function Watch() {
                         <div className="mt-3 flex flex-col items-center gap-4 rounded-xl border border-slate-800 bg-ink p-10 text-center">
                           {current.externalUrl ? (
                             <>
-                              <a href={current.externalUrl} target="_blank" rel="noreferrer" className="btn-turq">
+                              <a href={safeUrl(current.externalUrl)} target="_blank" rel="noreferrer" className="btn-turq">
                                 <IcDownload className="h-5 w-5" /> باز کردن {KIND_LABEL[current.kind]}
                               </a>
                               {!current.completed && (

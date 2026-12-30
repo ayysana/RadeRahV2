@@ -7,6 +7,7 @@ export {
   MAIL_MAX_ATTEMPTS,
   MAIL_RETRY_INTERVAL_MS,
   maskEmail,
+  maskEmails,
   renderEmail,
   toNotificationDto,
 } from "./notifications.service.js";

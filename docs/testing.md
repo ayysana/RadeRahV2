@@ -159,7 +159,22 @@ Run locally in this environment: API **140 tests / 17 suites**, web **17 tests /
 | Broadcast: every ACTIVE student (suspended excluded), one course's learners, audited with recipient count, background e-mail only to users with an address (each attempt logged), validation (missing `courseId`, external link, short text, bad audience), RBAC | idem | integration |
 | Contact: public submit → sealed at rest (e-mail lower-cased, phone → E.164), per-IP rate limit (`429` + `Retry-After` seconds), validation, staff inbox incl. `EDITOR`, audited status changes, `404` / `400` | idem | integration |
 
-Run locally in this environment: API **148 tests / 18 suites**, web **17 tests / 4 suites**, all passing (serial run with `--runInBand`; a parallel run passes as well).
+Run locally in this environment at the end of Phase 7: API **148 tests / 18 suites**, web **17 tests / 4 suites**.
+
+## Phase 8 — security review regressions
+
+Every finding of the review (`docs/security.md`, Phase 8) has a test that failed before the fix and passes after it.
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| Refunded gateway-paid order is not re-opened by a payment read/check/repair · unpaid payments stay open until their window closes; late and post-cancel payments settle; stale payments are closed · a second verified payment returns to the wallet with an invoice and a notice; re-initiation reuses the open payment · wallet cap refused before money moves · editors cannot read/check payments or invoices · the ledger refuses `UPDATE`/`DELETE` at the database level | `billing.integration.test.ts` (+6), `gateways.test.ts` (IDPay amount) | integration |
+| Staff login reveals nothing to strangers (generic `401` for unknown/suspended/locked; `423`/`403` only with the right password) · random codes cannot burn a phone's verify quota · recovery codes are keyed hashes · an `ADMIN` cannot reset a peer's MFA (only an `EDITOR`'s) | `auth.integration.test.ts`, `staff-auth.integration.test.ts` | integration |
+| Cookie names: production `__Host-`, both names read; exact Origin exemption prefix · audit sanitizer masks recursively · production refuses `COOKIE_DOMAIN` · broadcast mail rows are durable; a retry claims its rows (no double send) | `auth/cookie-names.test.ts`, `audit/audit.sanitize.test.ts`, `config/env.test.ts`, `notifications.integration.test.ts` | unit / integration |
+| Review needs a live enrolment and a visible course; hidden courses have no public reviews · staff links must be `http(s)` (courses, lessons) · file update keeps the `http(s)` rule and uploaded files keep their metadata · re-enrolling restores a self-cancelled licence but never a staff-revoked one | `learning.integration.test.ts`, `library.integration.test.ts`, `spotplayer.integration.test.ts` | integration |
+| Web: `safeUrl` (schemes, protocol-relative and backslash hosts) · the CSRF cookie is read under either name | `src/lib/safeUrl.test.ts`, `src/lib/api.test.ts` | unit (Vitest) |
+| Storage driver against a real S3 endpoint (put, byte-identical get, signed link, delete, bucket check) — used to re-verify the upgraded AWS SDK against Garage | `scripts/storage-smoke.mjs` | smoke |
+
+Run locally in this environment: API **164 tests / 20 suites**, web **20 tests / 5 suites**, all passing (`npm audit`: 0 critical, 0 high reachable).
 CSS check: 790 preview rules preserved, 66 utility classes added.
 
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

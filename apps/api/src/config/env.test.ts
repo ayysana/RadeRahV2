@@ -61,6 +61,7 @@ describe("environment validation", () => {
     expect(() => validateEnv(prod)).toThrow(/TRUST_PROXY/);
     expect(() => validateEnv(prod)).toThrow(/PUBLIC_WEB_URL/);
     expect(() => validateEnv({ ...prod, CORS_ORIGINS: "*" })).toThrow(/wildcard/);
+    expect(() => validateEnv({ ...prod, COOKIE_DOMAIN: "raderah.ir" })).toThrow(/COOKIE_DOMAIN/);
     expect(() => validateEnv({ ...prod, CORS_ORIGINS: "http://raderah.ir" })).toThrow(/https:\/\/ origin/);
     expect(() => validateEnv({ ...prod, SMS_PROVIDER: "console" })).toThrow(/console\/mock are refused/);
     expect(() => validateEnv({ ...prod, MAIL_PROVIDER: "smtp" })).toThrow(/SMTP_HOST/);

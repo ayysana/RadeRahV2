@@ -266,6 +266,10 @@ export class IdpayProvider implements PaymentGatewayProvider {
     if (r.error) return { outcome: "ERROR", detail: r.error };
     if (r.status >= 500) return { outcome: "ERROR", detail: `HTTP ${r.status}` };
     const status = Number(r.json?.status);
+    // IDPay echoes the amount (rial): a mismatch is never accepted as paid — ask again / alert
+    const reported = Number(r.json?.amount);
+    if (Number.isFinite(reported) && reported !== input.amountToman * 10)
+      return { outcome: "ERROR", detail: "amount mismatch" };
     const trackId = r.json?.track_id;
     const reference = typeof trackId === "string" || typeof trackId === "number" ? String(trackId) : "";
     if (r.status === 200 && (status === 100 || status === 101 || status === 200)) {

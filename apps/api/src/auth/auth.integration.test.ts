@@ -241,6 +241,21 @@ describe("student phone OTP", () => {
     expect(await prisma.user.count()).toBe(0);
   });
 
+  it("random codes for a number with no pending code do not burn that number's verify quota (strangers cannot lock a learner out)", async () => {
+    const bogus = () =>
+      api
+        .post("/api/v1/auth/otp/verify")
+        .set("Origin", ORIGIN)
+        .send({ phone: PHONE_INPUT, code: "000000" });
+    for (let i = 0; i < 15; i++) expect((await bogus()).status).toBe(400);
+    expect(await prisma.otpRequest.count()).toBe(0);
+    expect(await prisma.user.count()).toBe(0);
+    // the real learner's code still works: the per-phone quota was not consumed by the noise
+    const code = await requestCode();
+    const ok = await api.post("/api/v1/auth/otp/verify").set("Origin", ORIGIN).send({ phone: PHONE_INPUT, code });
+    expect(ok.status).toBe(200);
+  });
+
   it("enforces the per-phone hourly quota", async () => {
     for (let i = 0; i < 5; i++) {
       expect((await otpRequest()).status).toBe(200);

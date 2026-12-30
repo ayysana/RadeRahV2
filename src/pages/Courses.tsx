@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import type { ReviewDto } from "@raderah/shared";
+import { safeUrl } from "../lib/safeUrl";
 import { coursePath } from "../lib/courses";
 import { fa, money } from "../lib/data";
 import { useStore } from "../lib/store";
@@ -597,7 +598,7 @@ export function CoursePage() {
                 {enrolled ? (
                   <div className="mt-5 space-y-3">
                     {c.link ? (
-                      <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center py-3 text-base">
+                      <a href={safeUrl(c.link)} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center py-3 text-base">
                         ورود به کلاس در رومیت
                         <IcArrow className="h-5 w-5" />
                       </a>

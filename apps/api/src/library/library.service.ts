@@ -199,6 +199,13 @@ export class LibraryService {
     }
     const { courseId: _c, ...rest } = patch;
     void _c;
+    // an uploaded file's type/size/format describe the stored bytes and are not editable (nor is its URL)
+    if (file.storageKey) {
+      delete rest.mimeType;
+      delete rest.sizeBytes;
+      delete rest.format;
+      delete rest.externalUrl;
+    }
     const updated = await this.prisma.storedFile.update({
       where: { id },
       data: { ...rest, visibility, courseId },

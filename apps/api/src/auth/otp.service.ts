@@ -164,15 +164,6 @@ export class OtpService {
       req,
       "ip",
     );
-    await this.consume(
-      `otp:verify:phone:${phone}`,
-      env.OTP_VERIFY_MAX_ATTEMPTS_PER_PHONE_PER_HOUR,
-      3600,
-      phone,
-      req,
-      "phone",
-    );
-
     const sealed = this.cipher.encrypt(phone);
     const row = await this.prisma.otpRequest.findFirst({
       where: { phone: sealed, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -188,6 +179,18 @@ export class OtpService {
       throw invalidCode();
     };
     if (!row) return fail("no_code");
+
+    // only attempts against a live code count for the per-phone quota: strangers sending random
+    // codes to a number with no pending code must not be able to lock its owner out (the atomic
+    // per-code counter below is what stops guessing)
+    await this.consume(
+      `otp:verify:phone:${phone}`,
+      env.OTP_VERIFY_MAX_ATTEMPTS_PER_PHONE_PER_HOUR,
+      3600,
+      phone,
+      req,
+      "phone",
+    );
 
     // claim an attempt atomically; over the per-code attempt limit the code is dead
     const claimed = await this.prisma.otpRequest.updateMany({

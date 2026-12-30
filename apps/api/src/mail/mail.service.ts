@@ -47,6 +47,8 @@ export class SmtpMailProvider implements MailProvider {
       auth: user || pass ? { user, pass } : undefined,
       connectionTimeout: 10_000,
       socketTimeout: 20_000,
+      // never send credentials or mail in the clear: STARTTLS must succeed (unless TLS is implicit)
+      requireTLS: !secure,
       tls: { minVersion: "TLSv1.2" },
     });
   }

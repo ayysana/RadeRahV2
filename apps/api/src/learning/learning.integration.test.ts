@@ -11,6 +11,7 @@ import { anonymous, cookieHeader, createStaff, expectStatus, signInStudent, with
 import { seedReferenceContent } from "../../prisma/seed/content.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
+import { NotificationsService } from "../notifications/index.js";
 
 let app: NestExpressApplication;
 let api: ReturnType<typeof request>;
@@ -271,6 +272,51 @@ describe("reviews", () => {
 
     expect((await withSession(api.post(`/api/v1/courses/${COURSE_A}/reviews`), student).send({ rating: 6, comment: "خیلی خوب" })).status).toBe(400);
     expect((await withSession(api.post(`/api/v1/courses/${COURSE_A}/reviews`), student).send({ rating: 5, comment: "کوت" })).status).toBe(400);
+  });
+
+  it("reviews need a live enrolment and a visible course; staff links must be http(s); hidden courses have no public reviews", async () => {
+    const student = await signInStudent(app, api, "09120000004");
+    const editor = await createStaff(app, api, "ed@example.com", "EDITOR");
+    // a cancelled enrolment is not a licence to review
+    await withSession(api.post(`/api/v1/courses/${COURSE_B}/enroll`), student).send({});
+    expectStatus(await withSession(api.delete(`/api/v1/me/enrollments/${COURSE_B}`), student).send(), 200);
+    expect(
+      (await withSession(api.post(`/api/v1/courses/${COURSE_B}/reviews`), student).send({ rating: 5, comment: "دورهٔ خوبی بود" })).status,
+    ).toBe(403);
+
+    // an archived course is invisible: its review form and its public reviews are 404
+    await withSession(api.post(`/api/v1/courses/${COURSE_A}/enroll`), student).send({});
+    await withSession(api.post(`/api/v1/courses/${COURSE_A}/reviews`), student).send({ rating: 4, comment: "دورهٔ خوبی بود" });
+    const admin = await createStaff(app, api, "mod@example.com", "ADMIN");
+    await withSession(api.patch(`/api/v1/admin/reviews/${(await prisma.review.findFirstOrThrow({ where: { courseId: COURSE_A } })).id}`), admin).send({ status: "APPROVED" });
+    expect((await api.get(`/api/v1/courses/${COURSE_A}/reviews`)).status).toBe(200);
+    await prisma.course.update({ where: { id: COURSE_A }, data: { status: "ARCHIVED" } });
+    expect((await api.get(`/api/v1/courses/${COURSE_A}/reviews`)).status).toBe(404);
+    expect(
+      (await withSession(api.post(`/api/v1/courses/${COURSE_A}/reviews`), student).send({ rating: 4, comment: "دورهٔ خوبی بود" })).status,
+    ).toBe(404);
+    await prisma.course.update({ where: { id: COURSE_A }, data: { status: "PUBLISHED" } });
+
+    // a link that staff store must be an absolute http(s) URL — never something a learner's browser would execute
+    expect(
+      (await withSession(api.post(`/api/v1/content/courses`), editor).send({ id: "linked-course", title: "دورهٔ لینک‌دار", majorId: "elec", catId: "auto", link: "javascript:fetch('/api/v1/admin/users')" })).status,
+    ).toBe(400);
+    for (const link of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "https://evil.example/ok"]) {
+      const res = await withSession(api.post(`/api/v1/content/courses`), editor).send({ id: "linked-course", title: "دورهٔ لینک‌دار", majorId: "elec", catId: "auto", link });
+      expect(res.status).toBe(link.startsWith("https://") ? 200 : 400);
+    }
+        const putItems = (body: Record<string, unknown>) =>
+      withSession(api.put(`/api/v1/content/courses/linked-course/items`), editor).send(body);
+    expect((await putItems({ items: [{ title: "جلسهٔ بیرونی", kind: "SESSION", externalUrl: "javascript:alert(1)" }] })).status).toBe(400);
+    expect((await putItems({ items: [{ title: "جلسهٔ بیرونی", kind: "SESSION", externalUrl: "data:text/html,x" }] })).status).toBe(400);
+    expectStatus(
+      await putItems({ items: [{ title: "جلسهٔ بیرونی", kind: "SESSION", externalUrl: "https://example.com/lesson" }] }),
+      200,
+    );
+    await prisma.course.update({ where: { id: "linked-course" }, data: { link: "javascript:fetch('/x')" } }); // legacy data is neutralised by the web (safeUrl)
+    expect((await api.get("/api/v1/courses/linked-course")).status).toBe(404); // draft: invisible to the public
+    // the review decision above queued an e-mail in the background: let it finish before the next test
+    await app.get(NotificationsService).idle();
   });
 
   it("moderation and listing are restricted to reviews.moderate", async () => {

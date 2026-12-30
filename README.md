@@ -50,6 +50,14 @@ header (`/#/notifications`, `/api/v1/me/notifications`); optional e-mail is logg
 active students or one course's learners; the public "ارتباط با ما" form lands in the staff inbox
 (`/api/v1/contact`, `/api/v1/admin/messages`).
 
+Security review (Phase 8): the whole implementation was reviewed in three independent passes; the findings, fixes and the
+few accepted risks are listed in `docs/security.md` (Phase 8). Highlights: refunded orders can never be re-delivered through a
+payment, an "unpaid" gateway answer is not final while the payment window is open, second verified payments return to the
+wallet, staff login answers strangers uniformly, staff-stored links are `http(s)`-only and the web has a single
+`safeUrl()` door into `href`, production cookies are host-only `__Host-`, the wallet ledger is append-only at the
+database level, and `npm audit` shows no reachable critical/high advisory. `scripts/storage-smoke.mjs` verifies the
+S3 driver against a real endpoint.
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

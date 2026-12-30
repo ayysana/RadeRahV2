@@ -460,6 +460,8 @@ describe("staff broadcast", () => {
     });
     expectStatus(withMail, 200);
     expect(withMail.body.data).toEqual({ recipients: 2, emailed: true });
+    // the delivery rows are written before the request returns: a restart loses nothing
+    expect(await prisma.mailLog.count({ where: { userId: aId } })).toBe(1);
     await notifications.idle();
     const logs = await prisma.mailLog.findMany({ where: { userId: { in: [aId, bId] } } });
     expect(logs).toHaveLength(1);
@@ -492,6 +494,29 @@ describe("staff broadcast", () => {
     expect((await withSession(api.post("/api/v1/admin/notifications"), a).send({ ...message, audience: "ALL_STUDENTS" })).status).toBe(403);
     expect((await anonymous(api.post("/api/v1/admin/notifications")).send({ ...message, audience: "ALL_STUDENTS" })).status).toBe(401);
     expect(await prisma.notification.count({ where: { kind: "ADMIN" } })).toBe(5);
+  });
+});
+
+describe("mail delivery under concurrency", () => {
+  it("a retry claims its rows: a row picked twice is sent once", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    await notifications.idle();
+    await giveEmail(id, "claim@example.com");
+    const spy = jest.spyOn(mail, "send");
+    spy.mockResolvedValue({ provider: "smtp", status: "FAILED", error: "smtp down" } as never);
+    await paidTopup(student, 20_000);
+    const [log] = await mailLogs(id);
+    await age(log!.id);
+    // the "other replica" claims the row first (its updatedAt moves) → this instance must skip it
+    await prisma.mailLog.update({ where: { id: log!.id }, data: { updatedAt: new Date() } });
+    expect(await notifications.retryMail()).toEqual({ retried: 0 });
+    expect(spy).toHaveBeenCalledTimes(1); // only the original attempt, no second send
+    expect((await mailLogs(id))[0]!.attempts).toBe(1);
+    // the other instance finishes it: SENT rows are never picked up again
+    await prisma.mailLog.update({ where: { id: log!.id }, data: { status: "SENT", sentAt: new Date(), error: null } });
+    await age(log!.id);
+    expect(await notifications.retryMail()).toEqual({ retried: 0 });
   });
 });
 

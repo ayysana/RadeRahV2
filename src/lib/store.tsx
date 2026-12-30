@@ -69,10 +69,8 @@ const load = (): State => {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
       const s = JSON.parse(raw) as Partial<State>;
-      const users = (Array.isArray(s.users) ? s.users : []).filter(
-        (u) => !LEGACY_DEMO_IDS.has(u.id) && typeof u.id === "string",
-      );
-      return { users, files: [], articles: [] } as State;
+      // records written by earlier builds (names, e-mails, phones) are discarded on first load
+      return { users: [], files: [], articles: [] } as State;
     }
   } catch {
     /* داده خراب — بذر دوباره */
@@ -177,9 +175,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfigDto | null>(null);
   const [unread, setUnread] = useState(0);
 
+  /* ذخیرهٔ محلی: هیچ دادهٔ شخصی (نام/ایمیل/تلفن) در localStorage نمی‌ماند — هویت همیشه از /auth/me می‌آید */
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(state));
+      localStorage.setItem(LS_KEY, JSON.stringify({ ...state, users: [] }));
     } catch { /* حافظه پر */ }
   }, [state]);
 
@@ -337,6 +336,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     logout: () => {
       void auth.logout();
+      setState((s) => ({ ...s, users: [] })); // the previous user's record does not outlive the session
       toast("از حساب خارج شدی.", "info");
     },
 

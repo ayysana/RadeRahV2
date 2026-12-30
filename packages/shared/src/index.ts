@@ -270,6 +270,17 @@ export const pageQuerySchema = z.object({
 });
 export type PageQuery = z.infer<typeof pageQuerySchema>;
 
+/**
+ * A link that staff store and learners click (course links, lesson links, file links): absolute
+ * http(s) only. `javascript:`/`data:` would execute in the site's origin when clicked.
+ */
+export const httpUrl = (max = 600) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine((u) => /^https?:\/\/\S+$/i.test(u), "لینک باید با http یا https شروع شود");
+
 export const searchSchema = pageQuerySchema.extend({
   q: z.string().trim().max(100).optional(),
   sortBy: z.string().trim().max(40).optional(),
@@ -554,7 +565,7 @@ export const courseUpsertSchema = z.object({
   provider: z.string().trim().max(120).optional(),
   certificate: z.string().trim().max(200).optional(),
   platform: z.string().trim().max(120).optional(),
-  link: z.string().trim().max(600).optional(),
+  link: httpUrl().optional(),
   art: z.enum(["ELECTRICAL", "PROPULSION", "GENERIC"]).optional(),
   intro: z.string().trim().max(5000).optional(),
   outcomes: z.array(z.string().trim().min(1).max(300)).max(30).optional(),
@@ -578,7 +589,7 @@ export const courseItemInputSchema = z
       .min(0)
       .max(60 * 60 * 20)
       .optional(),
-    externalUrl: z.string().trim().max(600).optional(),
+    externalUrl: httpUrl().optional(),
     /** hosted video (SpotPlayer) — only for VIDEO items */
     spotItemId: z.string().trim().min(1).max(60).optional(),
     isPublished: z.boolean().optional(),
@@ -659,17 +670,12 @@ export const fileCreateExternalSchema = z.object({
     .max(10 * 1024 ** 3)
     .optional(),
   mimeType: z.string().trim().max(120).optional(),
-  externalUrl: z
-    .string()
-    .trim()
-    .url()
-    .max(600)
-    .refine((u) => /^https?:\/\//i.test(u), "لینک باید با http یا https شروع شود"),
+  externalUrl: httpUrl(),
 });
 export type FileCreateExternalInput = z.infer<typeof fileCreateExternalSchema>;
 export const fileUpdateSchema = fileCreateExternalSchema
   .partial()
-  .extend({ externalUrl: z.string().trim().url().max(600).optional() });
+  .extend({ externalUrl: httpUrl().optional() });
 export type FileUpdateInput = z.infer<typeof fileUpdateSchema>;
 export const fileQuerySchema = searchSchema.extend({ category: z.string().trim().min(1).max(60).optional() });
 export type FileQuery = z.infer<typeof fileQuerySchema>;

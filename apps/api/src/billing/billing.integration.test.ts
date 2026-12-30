@@ -20,7 +20,7 @@ import { seedReferenceContent } from "../../prisma/seed/content.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
 import { SettingsService } from "../settings/index.js";
-import { PaymentsService, WalletService } from "./index.js";
+import { OrdersService, PAYMENT_TTL_MS, PaymentsService, WalletService } from "./index.js";
 import type { PrincipalUser } from "../auth/principal.js";
 
 let app: NestExpressApplication;
@@ -694,5 +694,200 @@ describe("orders and checkout", () => {
     ).toBe("CANCELLED");
     const paymentsList = await withSession(api.get("/api/v1/admin/payments"), admin);
     expect(paymentsList.body.meta.total).toBe(0); // both purchases went through the wallet
+  });
+});
+
+describe("security review (phase 8): refunds, payment windows, overpayments, RBAC", () => {
+  const enrollmentStatus = async (userId: string) =>
+    (await prisma.enrollment.findUniqueOrThrow({ where: { userId_courseId: { userId, courseId: COURSE } } }))
+      .status;
+  const paymentOf = async (id: string) => prisma.payment.findUniqueOrThrow({ where: { id } });
+
+  it("a refunded gateway-paid order is not re-opened by a payment status read, a re-check or the repair job", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    const admin = await createStaff(app, api, "admin@example.com", "ADMIN");
+    const order = await withSession(api.post("/api/v1/me/orders"), student).send({ courseIds: [COURSE] });
+    const orderId = order.body.data.id;
+    const started = await withSession(api.post("/api/v1/payments"), student).send({ purpose: "ORDER", orderId });
+    const row = await paymentOf(started.body.data.payment.id);
+    payments.fake!.setOutcome(row.authority!, "PAID");
+    await api.get(`/api/v1/payments/fake/${row.authority}/pay`).redirects(1);
+    expect(await enrollmentStatus(id)).toBe("ACTIVE");
+
+    // staff refund: the money returns and the access ends
+    const refunded = await withSession(api.post(`/api/v1/admin/orders/${orderId}/refund`), admin).send({
+      method: "WALLET",
+      note: "درخواست دانش‌آموز",
+    });
+    expectStatus(refunded, 200);
+    expect(await enrollmentStatus(id)).toBe("CANCELLED");
+
+    // the payment row is still PAID: nothing that looks at it may deliver the refunded order
+    expectStatus(await withSession(api.get(`/api/v1/payments/${row.id}`), student), 200);
+    expectStatus(await withSession(api.post(`/api/v1/payments/${row.id}/check`), student).send({}), 200);
+    expectStatus(await withSession(api.post(`/api/v1/payments/${row.id}/check`), admin).send({}), 200);
+    expect(await app.get(OrdersService).deliver(await prisma.order.findUniqueOrThrow({ where: { id: orderId } }))).toBe(false);
+    expect(await app.get(OrdersService).deliverPending()).toBe(0);
+    await payments.reconcile();
+    expect(await enrollmentStatus(id)).toBe("CANCELLED");
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("REFUNDED");
+    expect(await balanceOf(id)).toBe(BONUS + PRICE);
+  });
+
+  it("an unpaid payment stays open until its window closes; a late or post-cancel payment still settles; stale ones are closed", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+
+    // two minutes on the gateway page, not paid yet: "unpaid" from the reconciler is not final
+    const { payment, authority } = await topup(student, 20_000);
+    await prisma.payment.update({ where: { id: payment.id }, data: { initiatedAt: new Date(Date.now() - 120_000) } });
+    expect(await payments.reconcile()).toEqual({ checked: 1 });
+    expect((await paymentOf(payment.id)).status).toBe("PENDING");
+    expect(await balanceOf(id)).toBe(BONUS);
+    // … and the learner paying afterwards is settled normally
+    payments.fake!.setOutcome(authority, "PAID");
+    await api.get(`/api/v1/payments/fake/${authority}/pay`).redirects(1);
+    expect((await paymentOf(payment.id)).status).toBe("PAID");
+    expect(await balanceOf(id)).toBe(BONUS + 20_000);
+
+    // cancelled on the bank page (final from the callback), then paid anyway: reopened by a verified payment
+    const second = await topup(student, 30_000);
+    await api.get(`/api/v1/payments/fake/${second.authority}/cancel`).redirects(1);
+    expect((await paymentOf(second.payment.id))).toMatchObject({ status: "FAILED" });
+    payments.fake!.setOutcome(second.authority, "PAID");
+    await api.get(`/api/v1/payments/fake/${second.authority}/pay`).redirects(1);
+    expect((await paymentOf(second.payment.id))).toMatchObject({ status: "PAID", failureReason: null });
+    expect(await balanceOf(id)).toBe(BONUS + 50_000);
+    const audit = await prisma.auditLog.findFirstOrThrow({
+      where: { entityId: second.payment.id, action: "billing.payment_paid" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(audit.metadata).toMatchObject({ reopened: true });
+    expect(await prisma.walletTransaction.count({ where: { userId: id, kind: "TOPUP" } })).toBe(2);
+
+    // the reconciler alone never reopens a closed payment
+    const third = await topup(student, 40_000);
+    await api.get(`/api/v1/payments/fake/${third.authority}/cancel`).redirects(1);
+    payments.fake!.setOutcome(third.authority, "PAID");
+    await prisma.payment.update({ where: { id: third.payment.id }, data: { initiatedAt: new Date(Date.now() - 120_000) } });
+    await payments.reconcile();
+    expect((await paymentOf(third.payment.id)).status).toBe("FAILED");
+    expect(await balanceOf(id)).toBe(BONUS + 50_000);
+
+    // nobody paid within the window: the last check closes it for good
+    const stale = await topup(student, 50_000);
+    await prisma.payment.update({
+      where: { id: stale.payment.id },
+      data: { initiatedAt: new Date(Date.now() - PAYMENT_TTL_MS - 60_000) },
+    });
+    await payments.reconcile();
+    expect((await paymentOf(stale.payment.id)).status).toBe("FAILED");
+    expect(await balanceOf(id)).toBe(BONUS + 50_000);
+    expect(await prisma.payment.count({ where: { userId: id, status: "PENDING" } })).toBe(0);
+  });
+
+  it("a second verified payment for an already-paid order returns the money to the wallet, with an invoice and a notice", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    const order = await withSession(api.post("/api/v1/me/orders"), student).send({ courseIds: [COURSE] });
+    const orderId = order.body.data.id;
+    const first = await withSession(api.post("/api/v1/payments"), student).send({ purpose: "ORDER", orderId });
+    expectStatus(first, 200);
+    // asking again for the same gateway re-opens the same payment instead of piling up payable pages
+    const again = await withSession(api.post("/api/v1/payments"), student).send({ purpose: "ORDER", orderId });
+    expectStatus(again, 200);
+    expect(again.body.data.payment.id).toBe(first.body.data.payment.id);
+    expect(await prisma.payment.count({ where: { orderId } })).toBe(1);
+    // a different gateway is a second, independent payment
+    const other = await withSession(api.post("/api/v1/payments"), student).send({
+      purpose: "ORDER",
+      orderId,
+      gateway: "idpay",
+    });
+    expectStatus(other, 200);
+    const p1 = await paymentOf(first.body.data.payment.id);
+    const p2 = await paymentOf(other.body.data.payment.id);
+    expect(p2.gateway).toBe("IDPAY");
+
+    // both get verified (a stale tab, a slow bank page …)
+    payments.fake!.setOutcome(p1.authority!, "PAID");
+    await api.get(`/api/v1/payments/fake/${p1.authority}/pay`).redirects(1);
+    expect(await enrollmentStatus(id)).toBe("ACTIVE");
+    expect(await balanceOf(id)).toBe(BONUS); // a gateway purchase never touches the wallet
+    payments.fake!.setOutcome(p2.authority!, "PAID");
+    const cb2 = await api
+      .get(`/api/v1/payments/callback/idpay?id=${p2.authority}&order_id=${p2.gatewayOrderId}&status=100`)
+      .redirects(0);
+    expect(cb2.status).toBe(302);
+    expect(cb2.headers.location).toBe(`${WEB()}/#/pay/result?p=${p2.id}`);
+
+    // the second payment: order untouched, money back on the wallet, its own TOPUP invoice
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("PAID");
+    expect(await balanceOf(id)).toBe(BONUS + PRICE);
+    expect((await ledger(id)).at(-1)).toMatchObject({ kind: "TOPUP", amountToman: PRICE, paymentId: p2.id });
+    const invoices = await prisma.invoice.findMany({ where: { userId: id }, orderBy: { no: "asc" } });
+    expect(invoices.map((i) => [i.kind, i.orderId === orderId, i.paymentId === p2.id])).toEqual([
+      ["PURCHASE", true, false],
+      ["TOPUP", false, true],
+    ]);
+    const note = await prisma.notification.findFirst({ where: { userId: id, kind: "REFUND" } });
+    expect(note?.title).toBe("پرداخت اضافی شما به کیف پول برگشت داده شد");
+    const audit = await prisma.auditLog.findFirstOrThrow({
+      where: { entityId: p2.id, action: "billing.payment_paid" },
+    });
+    expect(audit.metadata).toMatchObject({ creditedToWallet: true });
+  });
+
+  it("the wallet refuses balances that could not be stored, before any money moves", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    const admin = await createStaff(app, api, "root@example.com", "SUPER_ADMIN");
+    const root = (await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(admin))).body.data.user;
+    const actor: PrincipalUser = { sessionId: "t", userId: root.id, kind: "STAFF", role: "SUPER_ADMIN", status: "ACTIVE", fullName: root.fullName, mfaEnabled: true };
+    await wallet.adjust(id, 1_000_000_000, "اعتبار آزمایشی", actor, {});
+    await wallet.adjust(id, 900_000_000, "اعتبار آزمایشی", actor, {});
+    expect(await balanceOf(id)).toBe(BONUS + 1_900_000_000);
+    // a top-up that would not fit the 32-bit column is refused at initiation …
+    const res = await withSession(api.post("/api/v1/payments"), student).send({ purpose: "WALLET_TOPUP", amountToman: 150_000_000 });
+    expectStatus(res, 400);
+    expect(res.body.error.code).toBe(ApiErrorCode.VALIDATION_FAILED);
+    expect(await prisma.payment.count({ where: { userId: id } })).toBe(0);
+    // … and the ledger itself is the last line of defence for any other path
+    await expect(wallet.adjust(id, 200_000_000, "اعتبار آزمایشی", actor, {})).rejects.toMatchObject({
+      code: ApiErrorCode.VALIDATION_FAILED,
+    });
+    expect(await balanceOf(id)).toBe(BONUS + 1_900_000_000);
+  });
+
+  it("editors cannot read, check or re-verify other users' payments and invoices; finance roles can", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const { payment, authority } = await topup(student, 20_000);
+    payments.fake!.setOutcome(authority, "PAID");
+    await api.get(`/api/v1/payments/fake/${authority}/pay`).redirects(1);
+    const invoice = await prisma.invoice.findFirstOrThrow({ where: { paymentId: payment.id } });
+    const editor = await createStaff(app, api, "ed@example.com", "EDITOR");
+    const admin = await createStaff(app, api, "admin@example.com", "ADMIN");
+    // the payment status read and the re-check
+    expectStatus(await withSession(api.get(`/api/v1/payments/${payment.id}`), editor), 404);
+    expectStatus(await withSession(api.post(`/api/v1/payments/${payment.id}/check`), editor).send({}), 404);
+    expectStatus(await withSession(api.get(`/api/v1/me/invoices/${invoice.id}`), editor), 404);
+    expectStatus(await withSession(api.get(`/api/v1/payments/${payment.id}`), admin), 200);
+    expectStatus(await withSession(api.post(`/api/v1/payments/${payment.id}/check`), admin).send({}), 200);
+    expectStatus(await withSession(api.get(`/api/v1/me/invoices/${invoice.id}`), admin), 200);
+    expectStatus(await withSession(api.get(`/api/v1/payments/${payment.id}`), student), 200);
+  });
+
+  it("the ledger is append-only at the database level", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    const row = await prisma.walletTransaction.findFirstOrThrow({ where: { userId: id } });
+    await expect(prisma.$executeRawUnsafe(`UPDATE "wallet_transactions" SET "amountToman" = 1 WHERE "id" = '${row.id}'`)).rejects.toThrow(
+      /append-only/,
+    );
+    await expect(prisma.$executeRawUnsafe(`DELETE FROM "wallet_transactions" WHERE "id" = '${row.id}'`)).rejects.toThrow(
+      /append-only/,
+    );
+    expect((await prisma.walletTransaction.findUniqueOrThrow({ where: { id: row.id } })).amountToman).toBe(BONUS);
   });
 });

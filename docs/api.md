@@ -12,8 +12,8 @@ version is `v1`. OpenAPI/Swagger is not exposed in production (internal API); th
 | Codes | `ApiErrorCode` in `packages/shared/src/index.ts` (e.g. `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INTERNAL`). |
 | Validation | zod schemas (`ZodValidationPipe`); failures → `400 VALIDATION_FAILED` with `details: { "field": "پیام" }`. |
 | Lists | `?page=1&pageSize=20` (max 100), optional `q`, `sortBy`, `order`. |
-| Authentication | HttpOnly session cookie (`raderah_session`). Every route **requires a session unless documented as public** (secure by default). Staff-only routes need a staff session. |
-| CSRF / origin | Every `POST/PUT/PATCH/DELETE` must carry `Origin` (allow-listed) **and** the header `X-CSRF-Token` equal to the readable cookie `raderah_csrf` (double-submit bound to the session). Missing/foreign origin or token → `403 CSRF_INVALID`. Server-to-server callbacks (payment webhooks) are exempt by path. |
+| Authentication | HttpOnly session cookie — `__Host-raderah_session` in production (host-only, `Secure`; no `Domain` can ever be set on it), `raderah_session` in development; both names are read. Every route **requires a session unless documented as public** (secure by default; `@Public()` combined with a restriction is refused at boot-time of the request). Staff-only routes need a staff session. |
+| CSRF / origin | Every `POST/PUT/PATCH/DELETE` must carry `Origin` (allow-listed) **and** the header `X-CSRF-Token` equal to the readable cookie (`__Host-raderah_csrf` in production, `raderah_csrf` in development; double-submit bound to the session). Missing/foreign origin or token → `403 CSRF_INVALID`. Server-to-server callbacks are exempt by the exact path prefix `/api/v1/payments/callback/`. |
 | Throttling | `429 RATE_LIMITED` with `details.retryAfterSeconds` and a `Retry-After` header. Account lockout → `423 ACCOUNT_LOCKED`. |
 | Correlation | Send/accept `X-Request-Id` (8–64 chars `[A-Za-z0-9_-]`); echoed on every response and present in errors. |
 
@@ -232,6 +232,14 @@ courses were not delivered are completed. All three steps are idempotent (row lo
 
 The admin panel shows a tab only when the signed-in role has its permission (the API re-checks every route);
 the overview counts come from `/admin/stats` and the pending lists from the same filtered endpoints.
+
+**Payment lifecycle rules (Phase 8 review):** a payment is closed as failed only by the callback itself, by a status check,
+or by the reconciler once the payment window has closed (`PAYMENT_TTL_MS` = 30 min) — an "unpaid" answer while the learner may still be
+on the gateway page is *not* final. A **verified** payment may reopen a closed row (callback or check; the reconciler never does).
+Only `PAID` orders are ever delivered — a refunded order cannot be re-opened through a still-`PAID` payment. A second verified payment
+for an already-settled order returns to the wallet as `TOPUP` with its own `TOPUP` invoice and a notification. Reading another user's
+payment or invoice needs `finance.read`, triggering a gateway check needs `finance.manage` (others get `404`). IDPay's echoed amount
+must match ours (rial = toman × 10) or the verdict is inconclusive.
 
 Gateways (contracts in `billing/gateways.ts`): **ZarinPal v4** (`/pg/v4/payment/request.json`, `/pg/StartPay/{authority}`,
 `/pg/v4/payment/verify.json`; toman, `currency: IRT`; `code 100` = verified, `101` = verified before) and **IDPay v1.1**

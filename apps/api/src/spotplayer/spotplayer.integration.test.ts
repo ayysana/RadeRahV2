@@ -191,6 +191,34 @@ describe("licences follow enrolments", () => {
     expect((await rowsFor(otherId))[0]!.status).toBe("REVOKED");
   });
 
+  it("re-enrolling after a self-cancel brings the licence back; a licence revoked by staff stays revoked", async () => {
+    await linkCourse();
+    const admin = await createStaff(app, api, "admin@example.com", "ADMIN");
+    const student = await signInStudent(app, api, "09120000003");
+    const me = (await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(student))).body.data.user.id as string;
+    expectStatus(await withSession(api.post(`/api/v1/courses/${COURSE}/enroll`), student).send({}), 200);
+    const [row] = await rowsFor(me);
+    expect(row!.status).toBe("ACTIVE");
+
+    // the learner cancels → the licence is blocked; the learner comes back → it is restored
+    expectStatus(await withSession(api.delete(`/api/v1/me/enrollments/${COURSE}`), student).send(), 200);
+    expect((await rowsFor(me))[0]).toMatchObject({ status: "REVOKED", revokeReason: "enrolment" });
+    expectStatus(await withSession(api.post(`/api/v1/courses/${COURSE}/enroll`), student).send({}), 200);
+    expect((await rowsFor(me))[0]).toMatchObject({ status: "ACTIVE", revokedAt: null });
+    expect((await lessons(student)).body.data.licence.key).toMatch(/^[a-f0-9]{64}$/);
+
+    // a staff revocation is deliberate: cancelling and re-enrolling does not undo it
+    expectStatus(await withSession(api.post(`/api/v1/admin/spot-licences/${row!.id}/revoke`), admin).send({ reason: "abuse" }), 200);
+    expect((await rowsFor(me))[0]).toMatchObject({ status: "REVOKED", revokeReason: "staff" });
+    expectStatus(await withSession(api.delete(`/api/v1/me/enrollments/${COURSE}`), student).send(), 200);
+    expectStatus(await withSession(api.post(`/api/v1/courses/${COURSE}/enroll`), student).send({}), 200);
+    expect((await rowsFor(me))[0]).toMatchObject({ status: "REVOKED", revokeReason: "staff" });
+    expect((await lessons(student)).body.data.licence.key).toBeNull();
+    // … until staff decide otherwise
+    expectStatus(await withSession(api.post(`/api/v1/admin/spot-licences/${row!.id}/restore`), admin).send({}), 200);
+    expect((await lessons(student)).body.data.licence.status).toBe("ACTIVE");
+  });
+
   it("suspending an account blocks its licences", async () => {
     await linkCourse();
     const admin = await createStaff(app, api, "admin@example.com", "ADMIN");

@@ -1,7 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
-import { sha256 } from "../common/index.js";
+import { hmacSha256 } from "../common/index.js";
 import { MfaCipher, generateTotpSecret, otpauthUri, verifyTotp } from "../crypto/index.js";
+import { AppConfigService } from "../config/index.js";
 import { PrismaService } from "../prisma/index.js";
 import type { User } from "../generated/prisma/client.js";
 
@@ -50,7 +51,16 @@ export class MfaService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(MfaCipher) private readonly cipher: MfaCipher,
+    @Inject(AppConfigService) private readonly config: Pick<AppConfigService, "env">,
   ) {}
+
+  /**
+   * Recovery codes are stored keyed (HMAC under OTP_HMAC_SECRET, bound to the user) so a database
+   * leak alone cannot be brute-forced into a usable second factor.
+   */
+  private recoveryHash(userId: string, normalized: string): string {
+    return hmacSha256(this.config.env.OTP_HMAC_SECRET, `recovery|${userId}|${normalized}`);
+  }
 
   /** Generates a new secret for enrollment (kept pending until confirmed with a valid code). */
   async issuePendingSecret(
@@ -86,7 +96,7 @@ export class MfaService {
       });
       if (r.count !== 1) return null;
       await tx.mfaRecoveryCode.createMany({
-        data: codes.map((c) => ({ userId, codeHash: sha256(c.normalized) })),
+        data: codes.map((c) => ({ userId, codeHash: this.recoveryHash(userId, c.normalized) })),
       });
       return {
         user: await tx.user.findUniqueOrThrow({ where: { id: userId } }),
@@ -114,7 +124,7 @@ export class MfaService {
     const normalized = normalizeRecoveryCode(rawCode);
     if (!normalized) return false;
     const r = await this.prisma.mfaRecoveryCode.updateMany({
-      where: { userId, codeHash: sha256(normalized), usedAt: null },
+      where: { userId, codeHash: this.recoveryHash(userId, normalized), usedAt: null },
       data: { usedAt: new Date() },
     });
     return r.count === 1;

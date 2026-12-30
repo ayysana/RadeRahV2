@@ -21,7 +21,7 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `TRUST_PROXY` | – | `false` | `true` only behind nginx (client IPs from `X-Forwarded-For`). |
 | `APP_VERSION` | – | `2.0.0` | Build identifier shown by `/health` (deploy script injects the git SHA). |
 | `REDIS_URL` | ✔ | *(empty)* | Shared rate-limit counters across replicas. **Required in production**; empty → in-process fallback (development only). |
-| `COOKIE_DOMAIN` | – | *(empty)* | Registrable domain for cookies; empty = host-only. |
+| `COOKIE_DOMAIN` | – | *(empty)* | Development only (a cross-subdomain dev setup). Production requires it empty: SPA and API share one host and session cookies are host-only `__Host-` (refused at boot otherwise). |
 | `PUBLIC_WEB_URL` | – | `http://localhost:3000` | Public base URL of the web app, used for links in e-mails (invitation). `https://` in production. |
 | `OTP_HMAC_SECRET` | ✔ | – | ≥32 chars. HMAC key for one-time passwords (only HMACs are stored). |
 | `MFA_ENCRYPTION_KEY` | ✔ | – | `openssl rand -base64 32` — encrypts TOTP secrets at rest. Must differ from `FIELD_ENCRYPTION_KEY` in production. |
@@ -33,7 +33,7 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `SMS_PROVIDER` | – | `console` | `console` (dev, prints to stderr) \| `mock` (tests) \| `kavenegar`. Production: `kavenegar` only. |
 | `KAVENEGAR_API_KEY` / `KAVENEGAR_OTP_TEMPLATE` | ✔ / – | *(empty)* | Kavenegar lookup (template) OTP API. |
 | `MAIL_PROVIDER` | – | `console` | `console` \| `mock` \| `smtp`. Production: `smtp` only. |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | ✔ (user, pass) | `587` / `false` | SMTP account (TLS ≥ 1.2). |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | ✔ (user, pass) | `587` / `false` | SMTP account. TLS is mandatory: with `SMTP_SECURE=false` (STARTTLS) the connection fails unless STARTTLS succeeds (`requireTLS`); `TLSv1.2` minimum. |
 | `MAIL_FROM` | – | `no-reply@raderah.ir` | From address. |
 | `SPOTPLAYER_PROVIDER` | – | `mock` | `mock` (development/tests, never contacts SpotPlayer) \| `panel` (real panel API). Production: `panel` only. |
 | `SPOTPLAYER_API_KEY` | ✔ | *(empty)* | SpotPlayer panel API key (`$API` header). Required in production. |

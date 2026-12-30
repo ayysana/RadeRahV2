@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { sha256 } from "../common/crypto.js";
-import { CSRF_COOKIE, SESSION_COOKIE, SESSION_TOUCH_INTERVAL_MS } from "./auth.constants.js";
+import {
+  CSRF_COOKIE,
+  HOST_CSRF_COOKIE,
+  HOST_SESSION_COOKIE,
+  SESSION_COOKIE,
+  SESSION_TOUCH_INTERVAL_MS,
+} from "./auth.constants.js";
 import { Inject } from "@nestjs/common";
 import type { Response } from "express";
 import { AppConfigService } from "../config/index.js";
@@ -24,9 +30,16 @@ export interface IssuedSession {
   user: User;
 }
 
-/** Finds the opaque token in the request (cookie only — no query/header tokens). */
-export const sessionTokenFrom = (req: { cookies?: Record<string, string | undefined> }) =>
-  req.cookies?.[SESSION_COOKIE];
+/** Finds the opaque token in the request (cookie only — no query/header tokens; either cookie name). */
+export const sessionTokenFrom = (req: {
+  cookies?: Record<string, string | undefined>;
+}): string | undefined => req.cookies?.[HOST_SESSION_COOKIE] ?? req.cookies?.[SESSION_COOKIE];
+
+/** The cookie names this deployment issues (production: `__Host-`, see auth.constants.ts). */
+export const cookieNames = (config: { cookieHostOnly: boolean }) => ({
+  session: config.cookieHostOnly ? HOST_SESSION_COOKIE : SESSION_COOKIE,
+  csrf: config.cookieHostOnly ? HOST_CSRF_COOKIE : CSRF_COOKIE,
+});
 
 /**
  * Sessions: cryptographically random tokens stored as SHA-256, HttpOnly cookies, absolute + idle expiry,
@@ -136,13 +149,17 @@ export class SessionService {
   /** Sets session + CSRF cookies on the response. */
   setCookies(res: Response, issued: IssuedSession): void {
     const maxAge = issued.session.expiresAt.getTime() - Date.now();
-    res.cookie(SESSION_COOKIE, issued.token, this.cookieOptions({ maxAge }));
+    const names = cookieNames(this.config);
+    res.cookie(names.session, issued.token, this.cookieOptions({ maxAge }));
     // readable by design (double-submit); its hash is bound to the session row server-side
-    res.cookie(CSRF_COOKIE, issued.csrfToken, this.cookieOptions({ httpOnly: false, maxAge }));
+    res.cookie(names.csrf, issued.csrfToken, this.cookieOptions({ httpOnly: false, maxAge }));
   }
 
   clearCookies(res: Response): void {
-    res.clearCookie(SESSION_COOKIE, this.cookieOptions());
-    res.clearCookie(CSRF_COOKIE, this.cookieOptions({ httpOnly: false }));
+    // clear both naming schemes so no stale cookie of the other kind survives
+    for (const name of [SESSION_COOKIE, HOST_SESSION_COOKIE])
+      res.clearCookie(name, this.cookieOptions());
+    for (const name of [CSRF_COOKIE, HOST_CSRF_COOKIE])
+      res.clearCookie(name, this.cookieOptions({ httpOnly: false }));
   }
 }

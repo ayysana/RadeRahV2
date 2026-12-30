@@ -73,7 +73,7 @@ export function InvoiceDetail() {
     if (!id) { setState("notfound"); return; }
     setState("loading");
     try {
-      setInv(await api<InvoiceDto>(`me/invoices/${id}`));
+      setInv(await api<InvoiceDto>(`me/invoices/${encodeURIComponent(id)}`));
       setState("ready");
     } catch {
       setState("notfound");

@@ -69,6 +69,10 @@ export class LicencesService {
     if (row.status === "PENDING" || (row.status === "FAILED" && Date.now() - row.updatedAt.getTime() >= RETRY_BACKOFF_MS)) {
       return this.issue(row.id, actor, req);
     }
+    // the learner re-enrolled after cancelling: the licence that went with the enrolment comes back
+    // (a licence revoked by staff is only restored by staff)
+    if (row.status === "REVOKED" && row.revokeReason === "enrolment")
+      return this.restore(row.id, actor, req);
     return row;
   }
 
@@ -145,12 +149,16 @@ export class LicencesService {
     actor: PrincipalUser | { userId: string; fullName: string },
     req: RequestInfo,
     reason: string,
+    category: "enrolment" | "staff" | "suspension" = "staff",
   ): Promise<SpotLicence> {
     const row = await this.prisma.spotLicence.findUnique({ where: { id } });
     if (!row) throw new Error("licence row disappeared");
     if (row.status !== "ACTIVE" || !row.remoteId) {
       return row.status === "PENDING" || row.status === "FAILED"
-        ? this.prisma.spotLicence.update({ where: { id }, data: { status: "REVOKED", revokedAt: new Date() } })
+        ? this.prisma.spotLicence.update({
+            where: { id },
+            data: { status: "REVOKED", revokedAt: new Date(), revokeReason: category },
+          })
         : row;
     }
     const result = await this.spot.blockLicence(row.remoteId);
@@ -160,7 +168,7 @@ export class LicencesService {
     }
     const saved = await this.prisma.spotLicence.update({
       where: { id },
-      data: { status: "REVOKED", revokedAt: new Date(), lastError: null },
+      data: { status: "REVOKED", revokedAt: new Date(), lastError: null, revokeReason: category },
     });
     this.audit.log({
       action: AuditAction.SPOT_LICENCE_REVOKED,
@@ -179,7 +187,7 @@ export class LicencesService {
     const rows = await this.prisma.spotLicence.findMany({ where: { userId, status: "ACTIVE" }, select: { id: true } });
     let revoked = 0;
     for (const row of rows) {
-      const saved = await this.revoke(row.id, actor, req, reason).catch((e: unknown) => {
+      const saved = await this.revoke(row.id, actor, req, reason, "suspension").catch((e: unknown) => {
         this.logger.error(`spotplayer licence revoke failed for row ${row.id}: ${(e as Error).message}`);
         return null;
       });
@@ -229,7 +237,7 @@ export class LicencesService {
       where: { userId_courseId_enrollmentId: { userId: enrollment.userId, courseId: enrollment.courseId, enrollmentId: enrollment.id } },
       select: { id: true },
     });
-    return row ? this.revoke(row.id, actor, req, reason) : null;
+    return row ? this.revoke(row.id, actor, req, reason, "enrolment") : null;
   }
 
   /** Restores the licence of one enrolment (re-activation); null when there is none. */

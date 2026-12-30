@@ -21,6 +21,8 @@ export interface LedgerEntry {
 }
 
 const RECENT_LIMIT = 20;
+/** `balanceToman` is a 32-bit integer: a credit that could not be stored is refused before it is written */
+export const MAX_WALLET_BALANCE_TOMAN = 2_000_000_000;
 
 export const toTxnDto = (t: {
   id: string;
@@ -71,6 +73,11 @@ export class WalletService {
       throw new ApiError(ApiErrorCode.VALIDATION_FAILED, "مبلغ تراکنش باید عدد صحیح غیرصفر باشد.", {});
     }
     const balanceAfterToman = wallet.balanceToman + entry.amountToman;
+    if (balanceAfterToman > MAX_WALLET_BALANCE_TOMAN) {
+      throw new ApiError(ApiErrorCode.VALIDATION_FAILED, "این مبلغ از سقف موجودی کیف پول بیشتر است.", {
+        details: { maxToman: MAX_WALLET_BALANCE_TOMAN },
+      });
+    }
     if (balanceAfterToman < 0) {
       throw new ApiError(ApiErrorCode.PAYMENT_REQUIRED, "موجودی کیف پول برای این پرداخت کافی نیست.", {
         details: { balanceToman: wallet.balanceToman, shortfallToman: -balanceAfterToman },

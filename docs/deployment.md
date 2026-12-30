@@ -49,7 +49,18 @@ Renewal: rerun the `certbot` service monthly (cron) and `docker compose … exec
 
 `deploy.sh` never removes volumes and never drops data; `restore.sh` restores into a new database unless
 `--in-place` is confirmed interactively. Zero-downtime for a single host is approximated by compose
-`stop_grace_period` and readiness gating (`web` only starts after `api` is healthy).
+`stop_grace_period` and readiness gating (`web` only starts after `api` is healthy`).
+
+Object storage can be checked against the real S3 endpoint at any time (no secrets are printed):
+
+```bash
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm migrate \
+  node ../../scripts/storage-smoke.mjs   # put → get → signed link → delete → bucket check
+```
+
+Container hardening (Phase 8): `api` and `web` run with every capability dropped; nginx keeps only
+`CHOWN/SETGID/SETUID/NET_BIND_SERVICE` (bind 443, write its config, drop to the `nginx` user) and may never gain new privileges
+(`no-new-privileges`). Postgres, Redis and Garage publish no ports.
 
 ## 5. Database and seeds
 
@@ -77,5 +88,6 @@ panel. Locally: `npm run admin:invite -w @raderah/api -- --email …`. Never pas
 | `api` unhealthy, `/health/ready` 503 `database: fail` | Postgres not ready or wrong `DATABASE_URL`/password; check `docker compose … logs postgres api`. |
 | Web shows nginx default page / 404 on assets | Build failed; check `docker compose … logs web` and `curl -I https://<domain>/assets/…`. |
 | CORS error in browser | `CORS_ORIGINS` must contain the exact `https://<domain>` origin (scheme + host, no path, no trailing slash). |
-| Cookies not stored | `RR_TLS_ENABLED` must be true (Secure cookies) and `COOKIE_DOMAIN` must be the registrable domain. |
+| Cookies not stored | `RR_TLS_ENABLED` must be true (production cookies are `Secure`, `__Host-` prefixed) and `COOKIE_DOMAIN` must be **empty** (the API refuses to boot otherwise). Never serve the API from another host than the SPA. |
+| Wrong client IPs in audit / shared 429s | Only when a CDN or load balancer sits in front of nginx: add `set_real_ip_from <CDN ranges>; real_ip_header X-Forwarded-For;` to `infra/nginx/snippets/locations.conf` (or a trusted-proxy conf) and raise `TRUST_PROXY` to the number of hops — the bundled setup trusts exactly one hop (nginx). |
 | 429 from nginx on login | `api_auth` limit (60/min per IP) — clients behind a large NAT may need a higher zone rate. |

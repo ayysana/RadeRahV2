@@ -5,7 +5,6 @@ import { Logger } from "nestjs-pino";
 import { API_PREFIX, API_VERSION } from "@raderah/shared";
 import { AppModule } from "./app.module.js";
 import { configureHttp } from "./app.setup.js";
-import { GlobalExceptionFilter } from "./common/exception.filter.js";
 import { AppConfigService, validateEnv } from "./config/index.js";
 
 /**
@@ -31,8 +30,7 @@ async function bootstrap(): Promise<void> {
   app.useLogger(logger);
   app.flushLogs();
 
-  configureHttp(app, config);
-  app.useGlobalFilters(new GlobalExceptionFilter());
+  configureHttp(app, config); // exception filter, pipe and guards are registered globally in AppModule
   app.enableShutdownHooks(); // SIGTERM → module destroy hooks (DB pool closes, in-flight requests finish)
 
   await app.listen(config.port, config.host);
