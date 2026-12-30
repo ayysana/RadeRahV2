@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.12
 # RadeRah web image — the approved Vite/React build served by nginx (static SPA + reverse proxy for /api).
-FROM node:24.24.0-bookworm-slim AS build
+FROM node:26.15.1-bookworm-slim AS build
 WORKDIR /app
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false NPM_CONFIG_LOGLEVEL=error
 COPY package.json package-lock.json ./
