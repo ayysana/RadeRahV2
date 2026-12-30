@@ -155,6 +155,14 @@ describe("files library", () => {
     const down = await api.get(`/api/v1/files/${created.body.data.id}/download`);
     expect(down.status).toBe(302);
     expect(down.headers.location).toBe("https://example.com/jozve.pdf");
+    // the public DTO never carries the link; staff get it from the detail route (to edit a linked file)
+    expect(created.body.data).not.toHaveProperty("externalUrl");
+    expect((await api.get(`/api/v1/files/${created.body.data.id}/detail`)).status).toBe(401);
+    expect((await api.get(`/api/v1/files/${created.body.data.id}/detail`).set("Cookie", cookieHeader(student))).status).toBe(403);
+    const detail = await withSession(api.get(`/api/v1/files/${created.body.data.id}/detail`), editor);
+    expectStatus(detail, 200);
+    expect(detail.body.data).toMatchObject({ id: created.body.data.id, externalUrl: "https://example.com/jozve.pdf", visibility: "PUBLIC" });
+    expect((await api.get("/api/v1/files/no-such-file/detail")).status).toBe(401);
 
     const renamed = await withSession(api.patch(`/api/v1/files/${created.body.data.id}`), editor).send({ title: "جزوهٔ ویرایش‌شده" });
     expect(renamed.body.data.title).toBe("جزوهٔ ویرایش‌شده");

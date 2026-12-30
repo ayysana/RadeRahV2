@@ -219,6 +219,13 @@ export class LibraryService {
     return { deleted: true };
   }
 
+  /** Staff detail: the public DTO plus the external link (never exposed publicly). */
+  async fileDetail(id: string): Promise<FileDto & { externalUrl: string | null }> {
+    const file = await this.prisma.storedFile.findUnique({ where: { id } });
+    if (!file) throw notFound("فایل");
+    return { ...toFileDto(file), externalUrl: file.externalUrl };
+  }
+
   /** Resolves a download: restricted files need an active enrolment of the signed-in student. */
   async download(id: string, user: PrincipalUser | null): Promise<DownloadTarget> {
     const file = await this.prisma.storedFile.findUnique({ where: { id } });

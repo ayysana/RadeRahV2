@@ -15,6 +15,7 @@ import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } 
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
 import { SettingsService } from "../settings/index.js";
+import type { AdminStatsDto } from "@raderah/shared";
 import type { Payment, Prisma } from "../generated/prisma/client.js";
 import type { PrincipalUser, RequestInfo } from "../auth/principal.js";
 import {
@@ -559,9 +560,76 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   // ---------- administration ----------
 
-  async list(
-    query: PaymentQuery,
-  ): Promise<{ items: Array<PaymentDto & { userId: string }>; meta: ReturnType<typeof pageMeta> }> {
+  /** Aggregate counts for the admin overview (read-only; no personal data). */
+  async stats(): Promise<AdminStatsDto> {
+    const [
+      users,
+      suspended,
+      staff,
+      published,
+      draft,
+      archived,
+      active,
+      completed,
+      cancelled,
+      pendingReviews,
+      paidOrders,
+      revenue,
+      pendingPayments,
+      wallets,
+      invoices,
+      files,
+      articlesPublished,
+      articlesDraft,
+    ] = await Promise.all([
+      this.prisma.user.count(),
+      this.prisma.user.count({ where: { status: "SUSPENDED" } }),
+      this.prisma.user.count({ where: { role: { not: "STUDENT" } } }),
+      this.prisma.course.count({ where: { status: "PUBLISHED" } }),
+      this.prisma.course.count({ where: { status: "DRAFT" } }),
+      this.prisma.course.count({ where: { status: "ARCHIVED" } }),
+      this.prisma.enrollment.count({ where: { status: "ACTIVE" } }),
+      this.prisma.enrollment.count({ where: { status: "COMPLETED" } }),
+      this.prisma.enrollment.count({ where: { status: "CANCELLED" } }),
+      this.prisma.review.count({ where: { status: "PENDING" } }),
+      this.prisma.order.count({ where: { status: "PAID" } }),
+      this.prisma.order.aggregate({ where: { status: "PAID" }, _sum: { totalToman: true } }),
+      this.prisma.payment.count({ where: { status: "PENDING" } }),
+      this.prisma.wallet.aggregate({ _sum: { balanceToman: true } }),
+      this.prisma.invoice.count(),
+      this.prisma.storedFile.count(),
+      this.prisma.article.count({ where: { status: "PUBLISHED" } }),
+      this.prisma.article.count({ where: { status: "DRAFT" } }),
+    ]);
+    return {
+      users: { total: users, active: users - suspended, suspended, staff },
+      courses: { published, draft, archived },
+      enrolments: { active, completed, cancelled },
+      reviews: { pending: pendingReviews },
+      finance: {
+        paidOrders,
+        revenueToman: revenue._sum.totalToman ?? 0,
+        pendingPayments,
+        walletBalancesToman: wallets._sum.balanceToman ?? 0,
+        invoices,
+      },
+      content: { files, articlesPublished, articlesDraft },
+    };
+  }
+
+  /** display names for a set of user ids (one query) */
+  async userNames(ids: string[]): Promise<Map<string, string>> {
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, fullName: true },
+    });
+    return new Map(rows.map((u) => [u.id, u.fullName]));
+  }
+
+  async list(query: PaymentQuery): Promise<{
+    items: Array<PaymentDto & { userId: string; userName: string }>;
+    meta: ReturnType<typeof pageMeta>;
+  }> {
     const where: Prisma.PaymentWhereInput = {};
     if (query.status) where.status = query.status;
     if (query.gateway) where.gateway = query.gateway;
@@ -570,8 +638,13 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.payment.count({ where }),
       this.prisma.payment.findMany({ where, orderBy: { initiatedAt: "desc" }, skip, take }),
     ]);
+    const names = await this.userNames(rows.map((p) => p.userId));
     return {
-      items: rows.map((p) => ({ ...toPaymentDto(p), userId: p.userId })),
+      items: rows.map((p) => ({
+        ...toPaymentDto(p),
+        userId: p.userId,
+        userName: names.get(p.userId) ?? "—",
+      })),
       meta: pageMeta(total, query.page, query.pageSize),
     };
   }

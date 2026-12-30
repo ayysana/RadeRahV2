@@ -231,6 +231,13 @@ export class BillingAdminController {
     private readonly walletSvc: WalletService,
   ) {}
 
+  /** numbers for the admin overview: counts and totals only, never personal data */
+  @Get("stats")
+  @RequirePermission("users.read")
+  async stats() {
+    return ok(await this.paymentsSvc.stats());
+  }
+
   @Get("orders")
   @RequirePermission("finance.read")
   async orders(@Query(zodPipe(orderQuerySchema)) query: OrderQuery) {

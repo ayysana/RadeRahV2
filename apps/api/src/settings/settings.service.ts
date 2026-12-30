@@ -1,8 +1,8 @@
-import { Injectable, type OnModuleDestroy } from "@nestjs/common";
+import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Prisma } from "../generated/prisma/client.js";
 import { invalid } from "../common/index.js";
 import { PrismaService } from "../prisma/index.js";
-import { SETTING_DEFS, findDef, type SettingDefKey, type SettingValue } from "./setting-keys.js";
+import { SETTING_DEFS, type SettingDefKey, type SettingValue } from "./setting-keys.js";
 
 const CACHE_TTL_MS = 30_000;
 
@@ -14,13 +14,18 @@ const jsonInput = (v: unknown): Prisma.InputJsonValue => v as Prisma.InputJsonVa
  * write and re-validated on read; unknown keys are rejected (no free-form settings).
  */
 @Injectable()
-export class SettingsService implements OnModuleDestroy {
+export class SettingsService implements OnModuleInit, OnModuleDestroy {
   private cache = new Map<string, { at: number; value: unknown }>();
 
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleDestroy(): void {
     this.cache.clear();
+  }
+
+  /** New keys registered in later versions appear without a re-seed (idempotent, boot-time). */
+  async onModuleInit(): Promise<void> {
+    await this.ensureDefaults();
   }
 
   /** Drops every cached value (tests, or after a direct database fix). */
@@ -92,10 +97,12 @@ export class SettingsService implements OnModuleDestroy {
   /** Public (non-authenticated) settings only — keys must be flagged isPublic in the registry. */
   async publicValues(): Promise<Record<string, unknown>> {
     const rows = await this.prisma.systemSetting.findMany({ where: { isPublic: true } });
+    const stored = new Map(rows.map((r) => [r.key, r.value]));
+    // registered public keys only; a key whose row is missing (fresh database before the seed)
+    // answers with its registered default instead of disappearing
     const out: Record<string, unknown> = {};
-    for (const r of rows) {
-      const def = findDef(r.key);
-      if (def?.isPublic) out[r.key] = r.value;
+    for (const def of Object.values(SETTING_DEFS)) {
+      if (def.isPublic) out[def.key] = stored.has(def.key) ? stored.get(def.key) : def.defaultValue;
     }
     return out;
   }

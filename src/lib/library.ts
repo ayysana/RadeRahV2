@@ -2,21 +2,25 @@
  * Maps the API's library DTOs to the approved frontend types (files & magazine articles).
  * Lists come from the server; bodies are fetched per article on the detail page.
  */
-import type { ArticleDto, ArticleUpsertInput, FileCreateExternalInput, FileDto, FileUploadQuery } from "@raderah/shared";
+import type { ArticleDto, ArticleUpsertInput, FileCreateExternalInput, FileDto, FileUploadQuery, FileVisibility } from "@raderah/shared";
 import type { Article, ArticleCat } from "./articles";
 import type { EduFile, FileCat, FileFormat } from "./learn";
 import { apiPath } from "@raderah/shared";
 import { fa, num } from "./data";
 
-export const toEduFile = (f: FileDto): EduFile => ({
+/** the admin needs the download rule too (the public pages ignore it) */
+export const toEduFile = (f: FileDto): EduFile & { visibility: FileVisibility; courseId?: string } => ({
   id: f.id,
+  visibility: f.visibility,
+  courseId: f.courseId ?? undefined,
   title: f.title,
   desc: f.description,
   category: f.category as FileCat,
   format: f.format as FileFormat,
   size: f.sizeBytes > 0 ? `${num(Number((f.sizeBytes / 1024 / 1024).toFixed(1)))} مگابایت` : undefined,
-  /* stored files download through the API (restricted files check the enrolment there) */
-  url: f.external ? "" : apiPath(`files/${f.id}/download`),
+  /* every download goes through the API: stored files stream, external links 302 there and
+   * restricted files check the enrolment — never a raw storage or external URL in the browser */
+  url: apiPath(`files/${f.id}/download`),
   createdAt: Date.parse(f.createdAt),
 });
 

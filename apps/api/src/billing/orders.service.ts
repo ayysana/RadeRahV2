@@ -308,9 +308,19 @@ export class OrdersService {
 
   // ---------- administration ----------
 
-  async list(
-    query: OrderQuery,
-  ): Promise<{ items: Array<OrderDto & { userId: string }>; meta: ReturnType<typeof pageMeta> }> {
+  /** display names for a set of user ids (one query) */
+  async userNames(ids: string[]): Promise<Map<string, string>> {
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, fullName: true },
+    });
+    return new Map(rows.map((u) => [u.id, u.fullName]));
+  }
+
+  async list(query: OrderQuery): Promise<{
+    items: Array<OrderDto & { userId: string; userName: string }>;
+    meta: ReturnType<typeof pageMeta>;
+  }> {
     const where: Prisma.OrderWhereInput = {};
     if (query.status) where.status = query.status;
     const { skip, take } = skipTake(query.page, query.pageSize);
@@ -318,8 +328,9 @@ export class OrdersService {
       this.prisma.order.count({ where }),
       this.prisma.order.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
     ]);
+    const names = await this.userNames(rows.map((o) => o.userId));
     return {
-      items: rows.map((o) => ({ ...toOrderDto(o), userId: o.userId })),
+      items: rows.map((o) => ({ ...toOrderDto(o), userId: o.userId, userName: names.get(o.userId) ?? "—" })),
       meta: pageMeta(total, query.page, query.pageSize),
     };
   }

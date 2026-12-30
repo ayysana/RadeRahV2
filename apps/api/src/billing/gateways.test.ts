@@ -13,7 +13,8 @@ const jsonResponse = (status: number, body: unknown) =>
     status,
     headers: { "content-type": "application/json" },
   });
-const lastCall = (fetchMock: jest.Mock) => fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+type HasCalls = { mock: { calls: unknown[][] } };
+const lastCall = (fetchMock: HasCalls) => fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
 
 const INPUT = {
   amountToman: 150_000,

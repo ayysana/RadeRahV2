@@ -848,6 +848,35 @@ export const orderRefundSchema = z.object({
 });
 export type OrderRefundInput = z.infer<typeof orderRefundSchema>;
 
+export interface SettingItemDto {
+  key: string;
+  group: string;
+  label: string;
+  isPublic: boolean;
+  value: unknown;
+  kind: "string" | "number" | "boolean";
+}
+export const settingUpdateSchema = z.object({ key: z.string().trim().min(1).max(80), value: z.unknown() });
+export type SettingUpdateInput = z.infer<typeof settingUpdateSchema>;
+
+/** numbers for the admin overview (counts and money; no personal data) */
+export interface AdminStatsDto {
+  users: { total: number; active: number; suspended: number; staff: number };
+  courses: { published: number; draft: number; archived: number };
+  enrolments: { active: number; completed: number; cancelled: number };
+  reviews: { pending: number };
+  finance: {
+    paidOrders: number;
+    /** sum of paid order totals in toman */
+    revenueToman: number;
+    pendingPayments: number;
+    /** sum of all wallet balances in toman (money owed to learners as credit) */
+    walletBalancesToman: number;
+    invoices: number;
+  };
+  content: { files: number; articlesPublished: number; articlesDraft: number };
+}
+
 export const orderQuerySchema = searchSchema.extend({
   status: z.enum(["PENDING", "PAID", "CANCELLED", "REFUNDED"]).optional(),
 });

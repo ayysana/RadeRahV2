@@ -137,3 +137,17 @@ on the fake "bank page", and paying returns to `/#/pay/result` with "پرداخ�
 from the wallet (→ lesson page) or online (fake bank → result page); invoices list two sequential numbers with a printable
 detail; the course is active afterwards. Bug found in the browser and fixed: the result page re-fetched in a loop
 (store callbacks changed identity every render — ~12 000 wallet requests in one session); now three requests per visit.
+
+## Phase 6 — administration panel
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| Settings boot (every registered key inserted once at boot), idempotent `ensureDefaults`, public values only for `isPublic` keys and defaults for missing rows | `settings.integration.test.ts` | integration |
+| Settings API: public values; admin list with defaults, groups and editor kinds; invalid values / negative numbers / unknown keys → `400`; editors and `ADMIN` → `403` on write; `SUPER_ADMIN` update applies at once (public payment config reflects it) and writes an audit row naming the actor | `settings.integration.test.ts` (HTTP) | integration |
+| Admin lists carry the learner's name (never the gateway authority); `/admin/stats` counts real rows incl. revenue and wallet balances without personal data; editors are refused | `billing.integration.test.ts` — administration | integration |
+| Staff-only file detail with the external link (anonymous `401`, student `403`, editor `200`, `404`) and the public DTO without it | `library.integration.test.ts` | integration |
+
+Run locally in this environment: API **140 tests / 17 suites**, web **17 tests / 4 suites**, all passing.
+CSS check: 790 preview rules preserved, 66 utility classes added.
+
+Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

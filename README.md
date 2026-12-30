@@ -38,6 +38,11 @@ on callback, reconciliation, invoices and staff refunds (`/api/v1/payments`, `/m
 `/me/invoices`). `PAYMENT_PROVIDER=disabled` by default; `fake` exists for development/tests only and
 is refused in production. **No real gateway has been exercised yet** (no merchant account).
 
+Admin panel (Phase 6): every admin API has a UI — users, courses, files (download rules), articles,
+reviews, enrolments, SpotPlayer licences, finance (orders, payments, refunds, wallet adjustments),
+typed settings (`SUPER_ADMIN` only) and the read-only audit log — each tab visible only to roles with
+the matching permission.
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

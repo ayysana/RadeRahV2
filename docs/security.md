@@ -114,3 +114,15 @@ Not in this phase (by design): virus scanning of uploads (uploads are staff-only
 | **Personal data sent to gateways**: the learner's mobile (as the gateways' fraud-check hint) and the purchase description; documented for the privacy notice | `payments.service.ts` | manual |
 
 Not in this phase: refunds *through the gateway's own API* are not implemented (ZarinPal refunds need panel-side permission, IDPay has no refund endpoint) — staff refunds either return the money to the wallet or are recorded as manual refunds; settlements are handled in the gateway panels. 🟡 The real gateways were not exercised (no merchant account): both adapters are implemented and tested against the published contracts only.
+
+## Phase 6 — administration panel (implemented and tested)
+
+| Control | Where | Verified by |
+| --- | --- | --- |
+| **Every admin route is RBAC-protected server-side**; the panel only shows the tabs the role may use (`TAB_PERMISSION` ↔ `ROLE_PERMISSIONS`), and an unknown tab falls back to the first allowed one | `billing.controllers.ts`, `settings.controller.ts`, `src/pages/Admin.tsx` | `billing.integration.test.ts` ("administration"), `settings.integration.test.ts` |
+| **Settings are typed and validated**: only registered keys, each with its own zod schema; unknown keys and invalid values → `400`; changes are audited with the actor; `settings.manage` belongs to `SUPER_ADMIN` only (an `ADMIN` can read but not change — enforced by the API and shown honestly as a refusal in the UI) | `setting-keys.ts`, `settings.service.ts` | `settings.integration.test.ts` |
+| **Secrets never live in settings**: gateway credentials and keys come from the environment and are not editable or readable through the API | `setting-keys.ts` (registry), `config/env.ts` | review |
+| **Public settings surface is explicit**: only `isPublic` keys are served to anonymous visitors; new keys appear at boot without a re-seed (idempotent `ensureDefaults` in `onModuleInit`) | `settings.service.ts` | `settings.integration.test.ts` |
+| **External file links are staff-only data**: the public `FileDto` carries no URL; the detail route needs `content.read`; public downloads always go through the API route (which applies the enrolment rule for `RESTRICTED` files) | `library.service.ts`, `src/lib/library.ts` | `library.integration.test.ts` |
+| **Admin lists expose names, not identifiers of gateways**: `authority`/`gatewayOrderId` never appear in orders/payments lists; the overview returns aggregates only | `orders.service.ts`, `payments.service.ts` | `billing.integration.test.ts` |
+| **Audit trail is read-only through the API** and contains no secrets by construction (metadata is written explicitly per action) | `audit.controller.ts` | `audit` tests (Phase 1) |

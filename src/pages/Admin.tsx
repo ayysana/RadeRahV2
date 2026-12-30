@@ -6,21 +6,32 @@ import type {
   CourseItemDto,
   CourseItemKind,
   EnrollmentDto,
+  FileDto,
   ReviewDto,
   ReviewStatus,
   Role,
+  Permission,
 } from "@raderah/shared";
+import { ROLE_PERMISSIONS } from "@raderah/shared";
 import { FILE_CATS, FILE_FORMATS, type EduFile } from "../lib/learn";
 import { ARTICLE_CATS, type Article } from "../lib/articles";
 import { fa, jDate, uid } from "../lib/data";
 import { ApiError, api, apiPaged } from "../lib/api";
-import { useStore } from "../lib/store";
+import { useStore, type LibraryFile } from "../lib/store";
+import { useAuth } from "../lib/auth";
 import {
-  Avatar, IcBook, IcCap, IcChart, IcCheck, IcDownload, IcEdit, IcFile,
-  IcMsg, IcNews, IcOut, IcPlus, IcTrash, IcUsers, IcX, Modal, Stars,
+  Avatar, IcBook, IcCap, IcChart, IcCheck, IcDownload, IcEdit, IcFile, IcLock,
+  IcMsg, IcNews, IcOut, IcPlus, IcShield, IcTrash, IcUsers, IcX, Modal, Stars,
 } from "../lib/ui";
+import { AuditTab, EnrolmentsTab, FinanceTab, LicencesTab, OverviewTab, SettingsTab } from "./admin/Tabs";
 
-type Tab = "overview" | "users" | "courses" | "files" | "articles" | "reviews" | "messages";
+type Tab = "overview" | "users" | "courses" | "files" | "articles" | "reviews" | "enrolments" | "licences" | "finance" | "settings" | "audit" | "messages";
+/** the permission a staff member needs to see a tab (the API re-checks every route) */
+const TAB_PERMISSION: Record<Tab, Permission> = {
+  overview: "users.read", users: "users.read", courses: "content.read", files: "content.read", articles: "content.read",
+  reviews: "reviews.moderate", enrolments: "enrollments.manage", licences: "licenses.manage", finance: "finance.read",
+  settings: "settings.read", audit: "audit.read", messages: "messages.manage",
+};
 
 const TABS: { id: Tab; label: string; ic: React.ReactNode }[] = [
   { id: "overview", label: "آمار کلی", ic: <IcChart className="h-5 w-5" /> },
@@ -29,6 +40,11 @@ const TABS: { id: Tab; label: string; ic: React.ReactNode }[] = [
   { id: "files", label: "فایل‌ها", ic: <IcFile className="h-5 w-5" /> },
   { id: "articles", label: "مقالات", ic: <IcNews className="h-5 w-5" /> },
   { id: "reviews", label: "نظرات", ic: <IcMsg className="h-5 w-5" /> },
+  { id: "enrolments", label: "ثبت‌نام‌ها", ic: <IcCap className="h-5 w-5" /> },
+  { id: "licences", label: "مجوزهای پخش", ic: <IcLock className="h-5 w-5" /> },
+  { id: "finance", label: "مالی", ic: <IcShield className="h-5 w-5" /> },
+  { id: "settings", label: "تنظیمات", ic: <IcChart className="h-5 w-5" /> },
+  { id: "audit", label: "گزارش‌ها", ic: <IcNews className="h-5 w-5" /> },
   { id: "messages", label: "پیام‌ها", ic: <IcMsg className="h-5 w-5" /> },
 ];
 
@@ -58,7 +74,10 @@ const fromCourse = (c: CourseDto): CourseForm => ({
 });
 
 export default function Admin() {
-  const { state, user, ready, logout, moderateReview, refreshCatalog, majors, getMajor, saveFile, delFile, saveArticle, delArticle, toast } = useStore();
+  const { state, user, ready, logout, moderateReview, refreshCatalog, majors, getMajor, courses, saveFile, delFile, saveArticle, delArticle, toast } = useStore();
+  const { user: principal } = useAuth();
+  const role = principal?.role ?? "STUDENT";
+  const visibleTabs = TABS.filter((t) => (ROLE_PERMISSIONS[role] as readonly Permission[]).includes(TAB_PERMISSION[t.id]));
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>("overview");
 
@@ -68,11 +87,9 @@ export default function Admin() {
   const [userQuery, setUserQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"ALL" | Role>("ALL");
   const [adminCourses, setAdminCourses] = useState<CourseDto[]>([]);
-  const [publishedCount, setPublishedCount] = useState(0);
   const [reviews, setReviews] = useState<ReviewDto[]>([]);
   const [reviewFilter, setReviewFilter] = useState<"ALL" | ReviewStatus>("ALL");
   const [pendingCount, setPendingCount] = useState(0);
-  const [enrollmentsTotal, setEnrollmentsTotal] = useState<number | null>(null);
   const [rejecting, setRejecting] = useState<ReviewDto | null>(null);
   const [lessonsFor, setLessonsFor] = useState<CourseDto | null>(null);
   /* فایل آپلودی (اختیاری) در مودال فایل */
@@ -82,7 +99,7 @@ export default function Admin() {
   /* فرم دوره */
   const [courseForm, setCourseForm] = useState<CourseForm | null>(null);
   /* فرم فایل */
-  const [fileForm, setFileForm] = useState<EduFile | null>(null);
+  const [fileForm, setFileForm] = useState<LibraryFile | null>(null);
   const [fileIsNew, setFileIsNew] = useState(false);
   /* فرم مقاله */
   const [articleForm, setArticleForm] = useState<Article | null>(null);
@@ -95,7 +112,6 @@ export default function Admin() {
   const loadCourses = async () => {
     const c = await apiPaged<CourseDto>("content/courses", { query: { page: 1, pageSize: 100 } });
     setAdminCourses(c.items);
-    setPublishedCount(c.items.filter((x) => x.status === "PUBLISHED").length);
   };
   const loadReviews = async () => {
     const r = await apiPaged<ReviewDto>("admin/reviews", { query: { page: 1, pageSize: 100, status: reviewFilter === "ALL" ? undefined : reviewFilter } });
@@ -107,15 +123,15 @@ export default function Admin() {
   };
 
   /* آمار کلی */
+  /* آمار و نشان نظرات: با هر بازدید بخش آمار تازه می‌شوند؛ فهرست دوره‌ها برای چند بخش لازم است */
   useEffect(() => {
     if (tab !== "overview") return;
     void run(async () => {
-      const [u, e, r] = await Promise.all([
+      const [u, r] = await Promise.all([
         apiPaged<AdminUserListItemDto>("users", { query: { pageSize: 1 } }),
-        apiPaged<EnrollmentDto>("admin/enrollments", { query: { pageSize: 1 } }),
         apiPaged<ReviewDto>("admin/reviews", { query: { pageSize: 1, status: "PENDING" } }),
       ]);
-      setUsersTotal(u.meta.total); setEnrollmentsTotal(e.meta.total); setPendingCount(r.meta.total);
+      setUsersTotal(u.meta.total); setPendingCount(r.meta.total);
     });
     void run(loadCourses);
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -138,6 +154,7 @@ export default function Admin() {
   if (!ready) return null;
   if (!user) return <Navigate to="/staff/login" replace />;
   if (user.role !== "admin") return <Navigate to="/dashboard" replace />;
+  if (!visibleTabs.some((t) => t.id === tab)) setTab(visibleTabs[0]?.id ?? "courses");
 
   /* ---------- کاربران ---------- */
   const toggleBlock = (u: AdminUserListItemDto) =>
@@ -198,12 +215,20 @@ export default function Admin() {
     if (err) toast(err, "err");
   };
 
-  const openFile = (f?: EduFile) => {
+  const openFile = (f?: LibraryFile) => {
     setPendingUpload(null);
-    if (f) { setFileForm({ ...f }); setFileIsNew(false); }
+    if (f) {
+      // the public list never carries the external link: fetch it for editing
+      const id = f.id;
+      setFileForm({ ...f, url: "" });
+      setFileIsNew(false);
+      void api<FileDto & { externalUrl: string | null }>(`files/${id}/detail`)
+        .then((d) => setFileForm((x) => (x && x.id === id ? { ...x, url: d.externalUrl ?? "" } : x)))
+        .catch((e: ApiError) => toast(e.message || "خواندن مشخصات فایل ممکن نشد.", "err"));
+    }
     else {
       setFileIsNew(true);
-      setFileForm({ id: uid(), title: "", desc: "", category: FILE_CATS[0], format: FILE_FORMATS[0], size: "", url: "", createdAt: Date.now() });
+      setFileForm({ id: uid(), title: "", desc: "", category: FILE_CATS[0], format: FILE_FORMATS[0], size: "", url: "", createdAt: Date.now(), visibility: "PUBLIC" });
     }
   };
 
@@ -225,12 +250,6 @@ export default function Admin() {
     await loadReviews();
   };
 
-  const stat = (label: string, value: string, accent: string) => (
-    <div className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
-      <p className="text-xs font-bold text-slate-500">{label}</p>
-      <p className={`mt-1.5 font-display text-2xl ${accent}`}>{value}</p>
-    </div>
-  );
   const orDash = (n: number | null) => (n === null ? "—" : fa(n));
 
   return (
@@ -239,16 +258,16 @@ export default function Admin() {
         <div>
           <h1 className="flex items-center gap-3 font-display text-3xl text-slate-50 sm:text-4xl">
             پنل مدیریت
-            <span className="rounded-full bg-coral/12 px-3 py-1 text-xs font-black text-coral">دسترسی کامل</span>
+            <span className="rounded-full bg-coral/12 px-3 py-1 text-xs font-black text-coral">{ROLE_LABEL[role] ?? role}</span>
           </h1>
-          <p className="mt-1 text-sm text-slate-500">مدیریت دوره‌ها، فایل‌ها، مقالات، کاربران و پیام‌های رَدِ راه</p>
+          <p className="mt-1 text-sm text-slate-500">مدیریت دوره‌ها، ثبت‌نام‌ها، مالی، کاربران و گزارش‌های رَدِ راه — فقط بخش‌هایی که به نقش تو اجازه داده شده</p>
         </div>
         <button onClick={() => { logout(); nav("/"); }} className="btn-ghost"><IcOut className="h-4 w-4" /> خروج</button>
       </div>
 
       <div className="grid gap-8 lg:grid-cols-[230px_1fr]">
         <aside className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -266,47 +285,7 @@ export default function Admin() {
 
         <div>
           {/* ===== آمار کلی ===== */}
-          {tab === "overview" && (
-            <div className="space-y-6">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {stat("کاربران ثبت‌شده", orDash(usersTotal), "text-turq")}
-                {stat("ثبت‌نام دوره‌ها", orDash(enrollmentsTotal), "text-saff")}
-                {stat("دوره‌های منتشرشده", fa(publishedCount), "text-coral")}
-                {stat("نظرات در انتظار تأیید", orDash(pendingCount), "text-saff")}
-              </div>
-
-              <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
-                <h2 className="font-display text-xl text-slate-100">محتوای آموزشی</h2>
-                <div className="mt-4 grid gap-4 sm:grid-cols-3">
-                  <Link to="/admin" onClick={() => setTab("files")} className="group rounded-xl bg-ink p-5 transition hover:border-turq/40 border border-slate-800">
-                    <p className="font-display text-3xl text-turq">{fa(state.files.length)}</p>
-                    <p className="mt-1 text-sm font-bold text-slate-400 group-hover:text-turq">فایل آموزشی منتشرشده</p>
-                  </Link>
-                  <Link to="/admin" onClick={() => setTab("articles")} className="group rounded-xl bg-ink p-5 transition hover:border-turq/40 border border-slate-800">
-                    <p className="font-display text-3xl text-saff">{fa(state.articles.length)}</p>
-                    <p className="mt-1 text-sm font-bold text-slate-400 group-hover:text-turq">مقالهٔ منتشرشده</p>
-                  </Link>
-                  <Link to="/admin" onClick={() => setTab("courses")} className="group rounded-xl bg-ink p-5 transition hover:border-turq/40 border border-slate-800">
-                    <p className="font-display text-3xl text-coral">{fa(majors.length)}</p>
-                    <p className="mt-1 text-sm font-bold text-slate-400 group-hover:text-turq">رشتهٔ مهندسی در ساختار دوره‌ها</p>
-                  </Link>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
-                <h2 className="font-display text-xl text-slate-100">آخرین پیام‌ها</h2>
-                <div className="mt-4 space-y-2.5">
-                  {state.messages.slice(0, 4).map((m) => (
-                    <div key={m.id} className="flex items-center justify-between gap-3 rounded-lg bg-ink p-3.5 text-sm">
-                      <span className="font-bold text-slate-200">{m.subject}</span>
-                      <span className="hidden text-xs text-slate-500 sm:block">{m.name} · {jDate(m.date)}</span>
-                    </div>
-                  ))}
-                  {state.messages.length === 0 && <p className="text-sm text-slate-500">پیامی نیست.</p>}
-                </div>
-              </div>
-            </div>
-          )}
+          {tab === "overview" && <OverviewTab go={(t) => setTab(t as Tab)} toast={toast} />}
 
           {/* ===== کاربران ===== */}
           {tab === "users" && (
@@ -448,6 +427,7 @@ export default function Admin() {
                 {state.files.map((f) => (
                   <div key={f.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
                     <span className="rounded-full bg-pine/60 px-2.5 py-1 text-[11px] font-black text-turq">{f.category}</span>
+                    {f.visibility === "RESTRICTED" && <span className="rounded-full bg-saff/12 px-2.5 py-1 text-[11px] font-black text-saff">فقط ثبت‌نام‌شدگان دوره</span>}
                     <div className="min-w-0 flex-1">
                       <p className="font-black text-slate-100">{f.title}</p>
                       <p className="text-[11px] text-slate-500">{f.format} · {jDate(f.createdAt)} · <span dir="ltr">{f.url}</span></p>
@@ -570,6 +550,13 @@ export default function Admin() {
           )}
 
           {/* ===== پیام‌ها ===== */}
+          {/* ===== ثبت‌نام‌ها / مجوزها / مالی / تنظیمات / گزارش‌ها (فاز ۶) ===== */}
+          {tab === "enrolments" && <EnrolmentsTab courses={adminCourses} toast={toast} />}
+          {tab === "licences" && <LicencesTab courses={adminCourses} toast={toast} />}
+          {tab === "finance" && <FinanceTab toast={toast} />}
+          {tab === "settings" && <SettingsTab toast={toast} />}
+          {tab === "audit" && <AuditTab />}
+
           {tab === "messages" && (
             <div className="space-y-3">
               <h2 className="font-display text-2xl text-slate-100">صندوق پیام‌ها ({fa(state.messages.length)})</h2>
@@ -720,6 +707,24 @@ export default function Admin() {
               <span className="mb-1.5 block text-xs font-bold text-slate-400">حجم فایل (در صورت موجود بودن)</span>
               <input value={fileForm.size ?? ""} onChange={(e) => setFileForm({ ...fileForm, size: e.target.value })} className="inp" placeholder="مثلاً ۲.۴ مگابایت" />
             </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-slate-400">دسترسی دانلود</span>
+                <select value={fileForm.visibility ?? "PUBLIC"} onChange={(e) => setFileForm({ ...fileForm, visibility: e.target.value as "PUBLIC" | "RESTRICTED", courseId: e.target.value === "PUBLIC" ? undefined : fileForm.courseId })} className="inp cursor-pointer">
+                  <option value="PUBLIC">همه (عمومی)</option>
+                  <option value="RESTRICTED">فقط ثبت‌نام‌شدگان یک دوره</option>
+                </select>
+              </label>
+              {fileForm.visibility === "RESTRICTED" && (
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-bold text-slate-400">دورهٔ لازم برای دانلود</span>
+                  <select value={fileForm.courseId ?? ""} onChange={(e) => setFileForm({ ...fileForm, courseId: e.target.value })} className="inp cursor-pointer">
+                    <option value="">— انتخاب کن —</option>
+                    {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
             <label className="block">
               <span className="mb-1.5 block text-xs font-bold text-slate-400">آپلود فایل (اختیاری — تا ۲۵ مگابایت؛ اگر فایلی انتخاب کنی لینک لازم نیست)</span>
               <input
@@ -744,6 +749,7 @@ export default function Admin() {
                 onClick={() => {
                   if (fileForm.title.trim().length < 3) { toast("عنوان فایل را بنویس.", "err"); return; }
                   if (!pendingUpload && !fileForm.url.trim()) { toast("خود فایل را انتخاب کن یا لینک دانلود آن را بنویس.", "err"); return; }
+                  if (fileForm.visibility === "RESTRICTED" && !fileForm.courseId) { toast("فایل محدود باید به یک دوره وصل باشد؛ دوره را انتخاب کن.", "err"); return; }
                   void (async () => {
                     const err = await saveFile(fileForm, pendingUpload ?? undefined);
                     if (err) { toast(err, "err"); return; }

@@ -55,6 +55,13 @@ export class FilesController {
     return res.send(Buffer.from(target.body));
   }
 
+  /** staff only: the file with its external link (needed to edit a linked file) */
+  @Get(":id/detail")
+  @RequirePermission("content.read")
+  async detail(@Param(zodPipe(idParamsSchema)) params: { id: string }) {
+    return ok(await this.library.fileDetail(params.id));
+  }
+
   /** raw binary body (mounted in app.setup.ts); metadata travels in the query string */
   @HttpCode(200)
   @Post("upload")

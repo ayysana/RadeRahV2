@@ -59,7 +59,7 @@ export interface UploadBody {
 interface State {
   users: User[];
   /* فایل‌ها و مقالات از سرور می‌آیند (GET /files, GET /articles) */
-  files: EduFile[];
+  files: LibraryFile[];
   articles: Article[];
   /* پیام‌های فرم تماس: محلی تا فاز ۷ */
   messages: ContactMsg[];

@@ -420,6 +420,55 @@ describe("gateway payments", () => {
   });
 });
 
+describe("administration", () => {
+  it("lists carry the learner's name, the overview counts real rows, and editors see none of it", async () => {
+    const student = await signInStudent(app, api, "09120000001");
+    const id = await me(student);
+    await wallet.adjust(id, PRICE, "اعتبار آزمایشی", await staffActor(), {});
+    const order = (await withSession(api.post("/api/v1/me/orders"), student).send({ courseIds: [COURSE] }))
+      .body.data as { id: string };
+    await withSession(api.post(`/api/v1/me/orders/${order.id}/pay`), student).send({});
+    const { payment, authority } = await topup(student, 20_000);
+    payments.fake!.setOutcome(authority, "PAID");
+    await api.get(`/api/v1/payments/fake/${authority}/pay`).redirects(1);
+
+    const admin = await createStaff(app, api, "admin@example.com", "ADMIN");
+    const editor = await createStaff(app, api, "ed@example.com", "EDITOR");
+    const orders = await withSession(api.get("/api/v1/admin/orders"), admin);
+    expectStatus(orders, 200);
+    expect(orders.body.data).toHaveLength(1);
+    expect(orders.body.data[0]).toMatchObject({
+      id: order.id,
+      userId: id,
+      userName: await prisma.user.findUniqueOrThrow({ where: { id } }).then((u) => u.fullName),
+      paidWith: "WALLET",
+    });
+    expect(JSON.stringify(orders.body)).not.toMatch(/authority|gatewayOrderId/);
+    const pays = await withSession(api.get("/api/v1/admin/payments?status=PAID"), admin);
+    expect(
+      pays.body.data.map((p: { id: string; userName: string; amountToman: number }) => [
+        p.id,
+        p.userName,
+        p.amountToman,
+      ]),
+    ).toEqual([[payment.id, expect.any(String), 20_000]]);
+    expect((await withSession(api.get("/api/v1/admin/payments"), editor)).status).toBe(403);
+    expect((await withSession(api.get("/api/v1/admin/stats"), editor)).status).toBe(403);
+
+    const stats = await withSession(api.get("/api/v1/admin/stats"), admin);
+    expectStatus(stats, 200);
+    expect(stats.body.data).toMatchObject({
+      users: { total: 4, suspended: 0, staff: 3 }, // the student, the ADMIN and EDITOR, plus the SUPER_ADMIN created by staffActor() // one student + two staff
+      courses: { published: expect.any(Number) },
+      enrolments: { active: 1, completed: 0, cancelled: 0 },
+      finance: { paidOrders: 1, revenueToman: PRICE, pendingPayments: 0, invoices: 2 },
+      reviews: { pending: 0 },
+    });
+    expect(stats.body.data.finance.walletBalancesToman).toBe(BONUS + 20_000);
+    expect(JSON.stringify(stats.body)).not.toMatch(new RegExp(id)); // counts only — no personal data
+  });
+});
+
 describe("orders and checkout", () => {
   it("creates a basket with frozen prices, pays it with the wallet and delivers the course exactly once", async () => {
     const student = await signInStudent(app, api, "09120000001");

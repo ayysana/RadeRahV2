@@ -69,6 +69,9 @@ export const AuditAction = {
   PAYMENT_PAID: "billing.payment_paid",
   PAYMENT_FAILED: "billing.payment_failed",
   WALLET_ADJUSTED: "billing.wallet_adjusted",
+
+  /* administration — Phase 6 */
+  SETTINGS_UPDATED: "settings.updated",
 } as const;
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
 

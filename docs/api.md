@@ -216,6 +216,23 @@ who closed the tab before the redirect still gets what they paid for; a gateway 
 open — it is never declared failed on a network error), unpaid orders past their TTL are cancelled, and paid orders whose
 courses were not delivered are completed. All three steps are idempotent (row locks + status re-check).
 
+### Administration panel (Phase 6 additions)
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/settings` | public | Public setting values (site name/tagline/contacts, payment limits, welcome bonus). Registered keys only; a key whose row is missing answers with its registered default. |
+| `GET` | `/admin/settings` | `settings.read` | Every registered key with its current value (defaults for keys never written), `group`, `label`, `isPublic` and an editor `kind`. |
+| `PATCH` | `/admin/settings` | `settings.manage` | `{ key, value }` — validated on the server by the key's registered zod schema (→ `400`), unknown keys → `400`; audited as `settings.updated`. Only `SUPER_ADMIN` has `settings.manage`. The service cache is dropped so the new value applies immediately. |
+| `GET` | `/admin/stats` | `users.read` | `AdminStatsDto`: counts and totals for the overview (users, courses, enrolments, pending reviews, paid orders + revenue, pending payments, wallet balances, invoices, files, articles) — no personal data. |
+| `GET` | `/admin/enrollments` · `POST /admin/enrollments` · `PATCH /admin/enrollments/:id` | `enrollments.manage` | (Phase 2) used by the "ثبت‌نام‌ها" tab. |
+| `GET` | `/admin/spot-licences` · `POST /admin/spot-licences/:id/revoke\|restore\|retry` | `licenses.manage` | (Phase 3) used by the "مجوزهای پخش" tab. |
+| `GET` | `/admin/orders` · `GET /admin/payments` | `finance.read` | Lists now include the learner's `userName` next to `userId`. |
+| `GET` | `/files/:id/detail` | `content.read` | `FileDto` + `externalUrl` — the public DTO never carries the link; the admin panel uses it to edit a linked file. |
+| `GET` | `/audit-logs?action&actorId&entityType&q&page&pageSize` | `audit.read` | Read-only audit trail. |
+
+The admin panel shows a tab only when the signed-in role has its permission (the API re-checks every route);
+the overview counts come from `/admin/stats` and the pending lists from the same filtered endpoints.
+
 Gateways (contracts in `billing/gateways.ts`): **ZarinPal v4** (`/pg/v4/payment/request.json`, `/pg/StartPay/{authority}`,
 `/pg/v4/payment/verify.json`; toman, `currency: IRT`; `code 100` = verified, `101` = verified before) and **IDPay v1.1**
 (`POST /payment`, `POST /payment/verify`; **rial = toman × 10**; `X-API-KEY`, `X-SANDBOX` only in sandbox; `status 100/101/200`
