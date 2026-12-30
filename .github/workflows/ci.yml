@@ -169,8 +169,6 @@ jobs:
           set -euo pipefail
           docker rm -f garage > /dev/null 2>&1 || true
           docker run -d --name garage \
-            --health-cmd "/garage status" --health-interval 2s --health-timeout 5s \
-            --health-retries 30 --health-start-period 5s \
             -v "$PWD/infra/garage/garage.ci.toml:/etc/garage.toml:ro" \
             -p 127.0.0.1:9000:3900 -p 127.0.0.1:9001:3903 \
             -e GARAGE_RPC_SECRET=0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100 \
@@ -179,11 +177,12 @@ jobs:
             -e GARAGE_DEFAULT_SECRET_KEY=ci-only-secret-key-for-garage-tests \
             -e GARAGE_DEFAULT_BUCKET=raderah-ci \
             dxflrs/garage:v2.6.0 /garage server --single-node --default-bucket
-          status=unknown
+          status=unhealthy
           for i in $(seq 1 90); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' garage 2> /dev/null || echo missing)
-            [ "$status" = healthy ] && break
-            [ "$status" = unhealthy ] && break
+            if docker exec garage /garage status > /dev/null 2>&1; then
+              status=healthy
+              break
+            fi
             sleep 1
           done
           echo "Garage health: $status after ${i}s"
@@ -194,6 +193,7 @@ jobs:
             echo "::group::Garage logs"
             docker logs garage 2>&1 | tail -60 || true
             echo "::endgroup::"
+            docker exec garage /garage status || true
             exit 1
           fi
       - name: Migrate an empty test database

@@ -98,15 +98,16 @@ http_check() {
 tls_assertions() {
   local https_port="$1" http_port="$2" certdir="$3"
   local ca=(--cacert "$certdir/fullchain.pem")
-  local name san code location headers
+  local name san code location headers certificate
   # the certificate, served for both names (SNI), must cover both names
   for name in "$APP" "$FILES"; do
-    san=$(echo | openssl s_client -servername "$name" -connect "127.0.0.1:${https_port}" 2> /dev/null |
-      openssl x509 -noout -ext subjectAltName | tail -n +2 | tr -d ' \n')
+    certificate=$(openssl s_client -servername "$name" -connect "127.0.0.1:${https_port}" </dev/null 2>/dev/null || true)
+    san=$(printf '%s\n' "$certificate" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr -d ' \n') ||
+      die "could not read the certificate served for $name"
     [[ "$san" == *"DNS:${APP}"* && "$san" == *"DNS:${FILES}"* ]] || die "certificate served for $name covers: ${san:-nothing}"
   done
   # HTTPS with the certificate trusted (no -k): the SPA on the app name, HSTS on its /healthz
-  curl -fsS --max-time 15 "${ca[@]}" --resolve "${APP}:${https_port}:127.0.0.1" "https://${APP}:${https_port}/" | grep -q "رَدِ راه" ||
+  curl -fsS --max-time 15 "${ca[@]}" --resolve "${APP}:${https_port}:127.0.0.1" "https://${APP}:${https_port}/" | grep "رَدِ راه" > /dev/null ||
     die "the SPA is not served over HTTPS on ${APP}"
   curl -fsSI --max-time 15 "${ca[@]}" --resolve "${APP}:${https_port}:127.0.0.1" "https://${APP}:${https_port}/healthz" |
     grep -qi '^strict-transport-security:' || die "HSTS header missing on ${APP}"
