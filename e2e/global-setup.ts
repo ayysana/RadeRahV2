@@ -123,7 +123,7 @@ export default async function globalSetup(): Promise<void> {
       SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
     if (rows.length)
       await prisma.$executeRawUnsafe(
-        `TRUNCATE TABLE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`,
+        `BEGIN; SET LOCAL raderah.allow_maintenance = 'on'; TRUNCATE TABLE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE; COMMIT;`,
       );
     // @ts-expect-error — built JavaScript, typed locally
     const { seedReferenceContent } = await import("../apps/api/dist/prisma/seed/content.js");
