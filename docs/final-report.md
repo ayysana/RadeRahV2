@@ -36,44 +36,68 @@
 
 ## 4. Commits per phase
 
-> **Push status (updated per phase):** nothing has been pushed yet. The only available GitHub write
-> channel is the account connector, whose write operations wait for an approval in the web UI.
-> Final consolidated attempt (2026-12-30, after Phase 10): creating the branch waited for that
-> confirmation and **timed out — not executed**; no other channel was used. A read call afterwards
-> confirmed GitHub still has only `main`, at `7d5cfcc` (untouched). Everything below therefore lives in the
-> local branch and in the delivered `git bundle` (§4). Local commits on `work/raderah-complete-platform`
-> (from `main`), newest first:
+> **Publish status (2026-12-30):** ✅ the branch is on GitHub. This sandbox has no GitHub credentials of its
+> own (the connector's approval prompt timed out twice), so the branch was pushed by the repository owner from
+> the delivered `git bundle`. Verified afterwards with `git ls-remote`: `refs/heads/work/raderah-complete-platform`
+> is at `2bf4d54…` and `main` is still `7d5cfcc…` (never touched). The first GitHub Actions run on it
+> (`52701889435`) is recorded in §4.1; the fixes for its two failing jobs are committed locally below and
+> wait for the next push.
 
-| Phase | Local commit | On GitHub |
+| Phase | Commit | On GitHub |
 | --- | --- | --- |
-| 0 | `fdf2d30` | ⚫ not pushed |
-| 1 | `dce33b0` | ⚫ not pushed |
-| 1 — docs (push status) | `315aeed` | ⚫ not pushed |
-| 2 | `c966f0d` | ⚫ not pushed |
-| 3 | `ece203b` | ⚫ not pushed |
-| 4 | `c25d80a` | ⚫ not pushed |
-| 5 | `1ba7ad5` | ⚫ not pushed |
-| 6 | `12eeffa` | ⚫ not pushed |
-| 7 | `a0a3e56` | ⚫ not pushed |
-| 8 | `05e1657` | ⚫ not pushed |
-| 9 | `e8c9df0` | ⚫ not pushed |
-| 10 | `0ddc8a5` | ⚫ not pushed |
-| 10 — docs (push status) | *(this commit)* | ⚫ not pushed |
+| 0 — Foundation | `fdf2d30` | ✅ published |
+| 1 — Authentication | `dce33b0` | ✅ published |
+| 1 — docs (push status) | `315aeed` | ✅ published |
+| 2 — Courses, learning, reviews | `c966f0d` | ✅ published |
+| 3 — SpotPlayer | `ece203b` | ✅ published |
+| 4 — Files, storage, articles | `c25d80a` | ✅ published |
+| 5 — Payments, wallet | `1ba7ad5` | ✅ published |
+| 6 — Admin panel | `12eeffa` | ✅ published |
+| 7 — Notifications | `a0a3e56` | ✅ published |
+| 8 — Security review | `05e1657` | ✅ published |
+| 9 — E2E + CI repair | `e8c9df0` | ✅ published |
+| 10 — Deployment preparation | `0ddc8a5` | ✅ published |
+| 10 — docs (push status) | `887c6a1` | ✅ published |
+| CI fix — `prisma generate` needs no `DATABASE_URL` | `f6645c5` | ✅ published |
+| CI fix — certbot e-mail is not a required compose variable | `de6474c` | ✅ published |
+| Lockfile sync | `ea87f32` | ✅ published |
+| CI fix — API runtime image lacked the built shared package | `2bf4d54` | ✅ published (branch tip) |
+| CI fix — Garage started from a step with a CI-only config | `996d50a` | ⚫ awaiting push |
+| CI fix — web image checks on fresh loopback ports, with diagnostics | `b8cb6e3` | ⚫ awaiting push |
+| 10 — docs (CI results) | *(this commit)* | ⚫ awaiting push |
 
-### Publishing the branch (one command, with your own credentials)
+### 4.1 GitHub Actions — run [`52701889435`](https://github.com/ayysana/RadeRahV2/actions/runs/52701889435) on `2bf4d54`
 
-`raderah-work-branch.bundle` (delivered with this report) contains every commit above, exactly as verified
-locally — `git bundle verify` checks it against `origin/main`. On a clone of the repository:
+Read from the public job pages of the run (step names and conclusions); the logs themselves are not
+downloadable without a login.
+
+| Job | Result | Notes |
+| --- | --- | --- |
+| `lockfile` | ✅ | `npm install --package-lock-only` changed nothing: no bot commit, branch tip unchanged. |
+| `static` | ✅ | lint, `typecheck:all`, `format:check`. |
+| `build` | ✅ | shared build → `db:generate` (the fix in `f6645c5` confirmed: no `DATABASE_URL` here) → API build → Prisma client in `dist` → SPA build and shell checks. |
+| `e2e` | ✅ | 10 Playwright journeys passed on a GitHub runner against the production build and the real API. |
+| `web-tests` | ✅ | 23 tests with coverage. |
+| `audit` | ✅ | `continue-on-error`; summary + artifact. |
+| `api-tests` | 🔴 | "Initialize containers": `invalid mount config for type "bind": bind source path does not exist: …/infra/garage/garage.toml` — `services:` start before the checkout, so a service can never bind-mount a repository file. Every later step skipped. Fixed in `996d50a` (Garage started by a step with `infra/garage/garage.ci.toml`, health wait, plus a storage smoke). |
+| `docker` | 🔴 | Steps 1–7 green (three images built; API image non-root and refuses invalid configuration — confirming `2bf4d54`; plain-HTTP web check). Step 8, the TLS check, failed with `curl: (35) … SSL_ERROR_SYSCALL in connection to 127.0.0.1:8443`: a connection to a fixed host port answered and closed during the TLS handshake by a foreign listener on the shared runner image, not by nginx. Step 9 skipped. Fixed in `b8cb6e3` (`scripts/ci/web-image-checks.sh`: fresh free loopback port per check, certificate trusted instead of `-k`, both names, HSTS, redirects, files. proxy; container state + logs + host listeners printed on failure). |
+
+🟡 The two fixes are verified locally as far as this environment allows (real Garage 2.6.0 with the CI
+config and credentials; real nginx 1.30.9 on both templates with the new assertions) but **not** with Docker
+(none here): their first real run is the next CI run, which must be read the same way before anything here is
+called green.
+
+### Publishing the remaining commits
+
+`raderah-work-branch-ci-fixes.bundle` (delivered with this report) carries the whole branch, tip
+`*(this commit)*`, on top of what is already on GitHub. In a clone of the repository:
 
 ```bash
-git fetch /path/to/raderah-work-branch.bundle work/raderah-complete-platform:work/raderah-complete-platform
-git push origin work/raderah-complete-platform          # never merge into main; CI runs on the push
+git fetch /path/to/raderah-work-branch-ci-fixes.bundle work/raderah-complete-platform
+git checkout work/raderah-complete-platform 2>/dev/null || git checkout -b work/raderah-complete-platform FETCH_HEAD
+git merge --ff-only FETCH_HEAD                            # fast-forward; never rebase or force
+git push origin work/raderah-complete-platform           # never merge into main; CI runs on the push
 ```
-
-Or, when the connector's confirmation prompt can be approved in the web UI, ask for the push again: the
-branch is created from `main` and every file is transferred through `push_files` (the connector cannot carry
-the 0.56 MB `package-lock.json`; CI's `lockfile` job regenerates it on GitHub for pushes by the repository
-owner, and every other job checks out that commit).
 
 ## 5. External dependencies (credentials required before launch)
 
