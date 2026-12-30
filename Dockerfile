@@ -14,7 +14,7 @@ COPY public public
 # the shared package is imported by the web app (types + schemas) → build it first
 RUN npm run build -w @raderah/shared && npm run build
 
-FROM nginx:1.30.9-alpine AS runtime
+FROM nginx:1.31.0-alpine AS runtime
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.title="raderah-web" org.opencontainers.image.revision="${GIT_SHA}"
 COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf
