@@ -89,3 +89,29 @@ and saves; the learner page (`/#/courses/<major>/<cat>/<course>/watch`) lists le
 as `ACTIVE`, loads the real `app-api.js` from app.spotplayer.ir which calls our `/api/v1/spotx` (HEAD) →
 the mock answers `503` and the page shows an honest "پخش این درس ممکن نشد" state after a 15 s timeout.
 The real stream could **not** be exercised (no SpotPlayer account): 🟡.
+
+## Phase 4 — files library, storage and articles CMS
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| The four real articles: public list in approved order without bodies, detail with body + view count, drafts invisible to the public and readable by staff, duplicate id `409`, publish sets `publishedAt`, `relatedId` must exist, an article referenced by another cannot be deleted (`409`), validation (short body, bad slug), students blocked | `apps/api/src/library/library.integration.test.ts` — articles (2) | integration |
+| Upload through the raw-body route (memory driver) → list → stream back byte-identical with attachment headers; unsupported extension `415`; empty body `400`; internal fields absent from the API | idem — files (5) | integration |
+| Bodies over `UPLOAD_MAX_MB` → `413` with the Persian envelope, nothing stored | idem | integration |
+| Identical uploads share one content-addressed object that survives deleting one row, and goes with the last row | idem | integration |
+| External link files (`javascript:` → `400`), `302` to the stored URL, rename, delete → `404`; students `403` | idem | integration |
+| Restricted files: `400` without a course, anonymous / other student / staff `403`, enrolled student `200` | idem | integration |
+| Production refuses the memory driver or incomplete S3 settings | `config/env.test.ts` | unit |
+| Markdown → React rendering never emits raw HTML | `src/lib/md.test.ts` | unit |
+
+Run locally in this environment: API **119 tests / 15 suites**, web **17 tests / 4 suites**, all passing
+(PostgreSQL 18.7, Redis 7.4.12). CSS check: 790 preview rules preserved, 37 utility classes added.
+
+The S3 driver was exercised separately against a local **Garage v2.6.0** instance (same image and config as
+`infra/garage/`): `put` / `head` / `get` / presigned download / `delete` all succeeded once
+`S3_REGION` matched the Garage region (`raderah`) — a mismatch is answered as a region-scope error. 🟡 The
+production provider has not been tested.
+
+Browser (headless Chromium, dev stack): the magazine lists the four real articles from the API; opening one
+fetches `GET /api/v1/articles/:id` and renders the approved layout (7 headings, 24 paragraphs); the files
+page shows its empty state and, after a staff member adds an external file in the admin panel's "فایل‌ها"
+tab, shows that file publicly; the modal's own validation blocks a file without upload or link.

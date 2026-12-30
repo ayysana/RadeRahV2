@@ -5,11 +5,13 @@ import { ok } from "../common/index.js";
 import { Public } from "../auth/principal.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
+import { StorageService } from "../storage/index.js";
 
 interface Check {
   name: string;
   status: "ok" | "fail";
   latencyMs?: number;
+  error?: string;
 }
 
 /** Liveness + readiness. Both are unauthenticated and excluded from request logging. */
@@ -20,6 +22,7 @@ export class HealthController {
     private readonly config: AppConfigService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     private readonly rateLimit: RateLimitService,
+    private readonly storage: StorageService,
   ) {}
 
   /** Liveness: the process is up and can serve traffic (no dependency checks). */
@@ -55,6 +58,12 @@ export class HealthController {
         status: redisOk ? "ok" : "fail",
         latencyMs: Math.round(performance.now() - t1),
       });
+    }
+    if (this.storage.driver === "s3") {
+      // object storage backs downloads; a short probe tells orchestrators when it is unreachable
+      const t2 = performance.now();
+      const s = await this.storage.check();
+      checks.push({ name: "storage", status: s.ok ? "ok" : "fail", latencyMs: Math.round(performance.now() - t2), error: s.error });
     }
     const ready = checks.every((c) => c.status === "ok");
     if (!ready) res.status(503);

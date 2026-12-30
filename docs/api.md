@@ -152,6 +152,30 @@ Content management (Phase 3 additions): `CourseDto.spotCourseIds`, `CourseItemIn
 only, else `400`), `CourseItemDto.spotItemId / externalUrl`; `GET /content/courses/:id/items` returns the
 plain array (all items, published or not).
 
+## Phase 4 — Files library, object storage and articles CMS
+
+Two storage back-ends behind one contract (`StorageService`): an S3-compatible service (`STORAGE_DRIVER=s3`,
+required in production) and an in-memory driver for development and tests (refused in production). Files are
+either **stored** by us (uploaded bytes) or **external** links (`externalUrl`). The four real magazine
+articles of the approved design live in `articles` (seeded verbatim, published) and are managed through the
+CMS below.
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/files?page&pageSize&q&category` | public | `FileDto[]` + `meta`. Public list for everyone; `FileDto` never exposes `storageKey`/`sha256` (`external: true` marks a link to another site). |
+| `GET` | `/files/:id/download` | public; `RESTRICTED` files need a student session | `PUBLIC` → `302` to a short-lived signed URL (`DOWNLOAD_LINK_SECONDS`, default 10 min, `response-content-disposition` set) for stored files or to `externalUrl` for external ones; the memory driver streams the bytes with `Content-Disposition: attachment`. `RESTRICTED` files require an **active or completed enrolment** of the signed-in student in `courseId` (staff sessions do not count): otherwise `403`. Every successful resolution increments `downloadCount`. `404` for unknown ids. |
+| `POST` | `/files/upload?title&description&category&format&fileName&visibility&courseId` | `content.manage` | **Raw binary body** (any `Content-Type`), metadata in the query string, hard limit `UPLOAD_MAX_MB` (25 MB) enforced by `express.raw` before the body is read (→ `413`). The file name's extension must be in the allow-list (PDF, ZIP, Word, PowerPoint, Excel, PNG/JPEG/WebP, MP3, MP4 — MIME type and display format are derived from it, never trusted from the client) else `415 UNSUPPORTED_MEDIA_TYPE`. `RESTRICTED` without `courseId` → `400`. Stored under a content-addressed key `uploads/<sha256[0:2]>/<sha256>.<ext>`; if the DB insert fails the object is removed again — unless another row already uses the same key. |
+| `POST` | `/files` | `content.manage` | Create an **external** file: `{ title, category, format, externalUrl (http/https only), description?, sizeBytes?, mimeType?, visibility?, courseId? }` → `FileDto`. |
+| `PATCH` | `/files/:id` | `content.manage` | Partial body of the external-create schema (all optional) → `FileDto`. |
+| `DELETE` | `/files/:id` | `content.manage` | `{ deleted: true }`; the stored object is deleted only when no other file row references its key. |
+| `GET` | `/articles?page&pageSize&q&category&status` | public (`status` only for staff) | `ArticleDto[]` + `meta`, ordered by `sortOrder`, then publication date. The public sees `PUBLISHED` only; a staff session gets drafts/archived too and may filter by `status`. List items carry **no body** (`body: ""`) to keep the payload small. |
+| `GET` | `/articles/:id` | public | Full `ArticleDto` (with `body` Markdown, `wordCount`, `readingMinutes`). Public reads are for published articles only and count a view (`viewCount`); staff may read drafts without counting. `404` for unknown/unpublished. |
+| `POST` / `PATCH` / `DELETE` | `/articles[/:id]` | `content.manage` | `articleUpsertSchema` (`id` slug, title ≥ 3, intro ≥ 10, body 20–200 000 chars, category, optional kicker/covers/author/tags/widget/schematic/`relatedId`/`sortOrder`/`status`); `PATCH` takes the same fields partially. Bodies are stored as Markdown and rendered on the client without raw HTML. Deleting an article referenced by another article's `relatedId` is refused. |
+
+The web app reads `GET /files` and `GET /articles` through `src/lib/store.tsx` (`refreshLibrary`) and fetches
+the article body with `GET /articles/:id` when a reader opens an article; the admin panel's "فایل‌ها" and
+"مقالات" tabs call the staff routes above (upload uses `uploadRaw` with the browser `File`'s bytes).
+
 ## Module map (filled in per phase)
 
 - Phase 0: `config`, `prisma`, `settings`, `health`, `logging`, `common`.

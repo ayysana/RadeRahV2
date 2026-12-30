@@ -91,6 +91,13 @@ describe("environment validation", () => {
     expect(validateEnv({ ...base }).SPOTPLAYER_PROVIDER).toBe("mock"); // development default
   });
 
+  it("refuses the in-memory storage driver and missing S3 settings in production", () => {
+    expect(() => validateEnv(hardened({ STORAGE_DRIVER: "memory" }))).toThrow(/STORAGE_DRIVER/);
+    expect(() => validateEnv(hardened({ S3_BUCKET: "" }))).toThrow(/S3_BUCKET/);
+    expect(() => validateEnv(hardened({ S3_ENDPOINT: "http://garage:3900" }))).toThrow(/https:\/\/ S3_ENDPOINT/);
+    expect(validateEnv({ ...base }).STORAGE_DRIVER).toBe("memory"); // development default
+  });
+
   it("reports every problem at once", () => {
     try {
       validateEnv({
@@ -128,6 +135,11 @@ function hardened(overrides: Record<string, string> = {}) {
     SMTP_HOST: "smtp.example.com",
     SPOTPLAYER_PROVIDER: "panel",
     SPOTPLAYER_API_KEY: "spotplayer-test-key",
+    STORAGE_DRIVER: "s3",
+    S3_ENDPOINT: "https://garage:3900",
+    S3_BUCKET: "raderah",
+    S3_ACCESS_KEY_ID: "s3-test-key",
+    S3_SECRET_ACCESS_KEY: "s3-test-secret",
     PUBLIC_WEB_URL: "https://raderah.ir",
     ...overrides,
   };

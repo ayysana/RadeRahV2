@@ -68,6 +68,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         // throttler responses carry the wait time in a header; mirror it into details
         details = { retryAfterSeconds: Number(res.getHeader("Retry-After") ?? 0) };
         message = "درخواست‌ها بیش از حد مجاز است؛ کمی صبر کن و دوباره تلاش کن.";
+      } else if (status === 413) {
+        // body-parser's "request entity too large" (upload limit) → one clear sentence, never the raw text
+        message = "حجم ارسال بیشتر از حد مجاز است.";
       }
     } else if (
       typeof exception === "object" &&

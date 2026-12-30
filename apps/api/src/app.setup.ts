@@ -1,9 +1,10 @@
 import { VersioningType } from "@nestjs/common";
 import type { INestApplication } from "@nestjs/common";
 import helmet from "helmet";
+import express from "express";
 import cookieParser from "cookie-parser";
 import type { NextFunction, Request, Response } from "express";
-import { API_PREFIX, API_VERSION } from "@raderah/shared";
+import { API_PREFIX, API_VERSION, apiPath } from "@raderah/shared";
 import { RequestIdMiddleware, REQUEST_ID_HEADER } from "./common/request-id.middleware.js";
 import { type AppConfigService } from "./config/app-config.service.js";
 
@@ -23,6 +24,11 @@ export function configureHttp(app: INestApplication, config: AppConfigService): 
   app.use(helmet({ contentSecurityPolicy: false })); // CSP is enforced by nginx on the web origin
   app.use(cookieParser());
   app.use((req: Request, res: Response, next: NextFunction) => new RequestIdMiddleware().use(req, res, next));
+  // file uploads arrive as raw bodies (metadata in the query string); everything else stays JSON-only
+  app.use(
+    apiPath("files/upload"),
+    express.raw({ type: () => true, limit: config.env.UPLOAD_MAX_MB * 1024 * 1024 }),
+  );
   app.enableCors({
     origin: config.corsOrigins,
     credentials: true,

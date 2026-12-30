@@ -52,6 +52,13 @@ export const AuditAction = {
   SPOT_LICENCE_FAILED: "spot.licence_failed",
   SPOT_LICENCE_REVOKED: "spot.licence_revoked",
   SPOT_LICENCE_RESTORED: "spot.licence_restored",
+  /* files & articles — Phase 4 */
+  FILE_CREATED: "library.file_created",
+  FILE_UPDATED: "library.file_updated",
+  FILE_DELETED: "library.file_deleted",
+  ARTICLE_CREATED: "library.article_created",
+  ARTICLE_UPDATED: "library.article_updated",
+  ARTICLE_DELETED: "library.article_deleted",
 } as const;
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
 

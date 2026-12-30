@@ -42,6 +42,13 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `SPOTPLAYER_WEB_DEVICES` | – | `1` | Web-player devices per licence (0–99). |
 | `SPOTPLAYER_TIMEOUT_MS` | – | `10000` | Outbound SpotPlayer call timeout (1000–60000). |
 | `SPOTX_MAX_PER_IP_PER_MINUTE` | – | `30` | Rate limit of the web-player cookie-sync route (`/api/v1/spotx`), per IP. |
+| `STORAGE_DRIVER` | – | `memory` | `memory` (development/tests; objects live in the API process) \| `s3`. Production: `s3` only. |
+| `S3_ENDPOINT` | – | *(empty)* | S3-compatible service endpoint (AWS default when empty). `https://` in production. |
+| `S3_REGION` | – | `raderah` | Signing region — must equal the service's region (Garage `s3_region`). |
+| `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | ✔ (secret) | *(empty)* | Bucket and credentials; required in production. |
+| `S3_FORCE_PATH_STYLE` | – | `true` | Path-style addressing (Garage and most S3-compatible services). |
+| `UPLOAD_MAX_MB` | – | `25` | Largest upload accepted through the API (raw body). If you raise it, raise nginx's `client_max_body_size` for `/api/v1/files/upload` too (`infra/nginx/snippets/locations.conf`, 26 MB by default). |
+| `DOWNLOAD_LINK_SECONDS` | – | `600` | Lifetime of signed download links. |
 
 ## Compose / infrastructure (`infra/.env.prod`)
 

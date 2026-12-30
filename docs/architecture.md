@@ -55,6 +55,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | **Typed settings registry** | `system_settings` is the only "config table": every key is registered in `settings/setting-keys.ts` with a zod schema, a group and a default. No free-form keys. |
 | **Garage instead of MinIO** | MinIO's open-source server is archived/unmaintained (no security updates). Garage v2.6 is a maintained S3-compatible server; the storage adapter is generic, so Iranian S3-compatible providers (ArvanCloud, Liara "Space", …) can be configured by environment. |
 | **Fail-fast configuration** | `config/env.ts` validates the whole environment at boot; insecure production values (wildcard CORS, missing Redis, console OTP provider, mock gateways…) stop the process before it listens. |
+| **Object storage behind one port** (`StorageService`) | The same S3 client (`@aws-sdk/client-s3`, path-style, checksums only when required) works with Garage, ArvanCloud, Liara…; an in-memory implementation serves development and tests and is refused in production. Uploads are raw binary bodies with metadata in the query string (no multipart parsing, no temporary files), stored under content-addressed keys so identical files share one object. |
 
 ## 4. Module map (grows per phase)
 
@@ -64,6 +65,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | 1 | `crypto` (deterministic field cipher, TOTP), `ratelimit` (Redis, local fallback), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, global guards, MFA, invitations) |
 | 2 | `catalog` (public catalog/search/reviews and DTO mappers), `content` (majors, categories, courses, items), `learning` (enrolment, progress, reviews, administration) |
 | 3 | `spotplayer` (panel API provider + development mock, licence lifecycle, web-player cookie sync `/spotx`, licence administration) |
+| 4 | `storage` (global `StorageService`: s3 / memory drivers, keys, presigned links), `library` (files: upload, external links, downloads with enrolment rules; articles CMS) |
 
 Frontend (Phase 2): the approved pages no longer read the catalogue from the JS bundle. `src/lib/catalog.tsx`
 (`CatalogProvider`) loads `GET /catalog` once per app load and exposes majors/courses plus tree helpers;
@@ -73,7 +75,10 @@ markup and classes; only data sources and functional states (busy buttons, statu
 progress bar, rejection reason) were added. Phase 3 adds one new page in the same visual language — the
 learner page `src/pages/Watch.tsx` (`/courses/:major/:cat/:course/watch`) — because the approved design had
 no lesson view; it loads SpotPlayer's `app-api.js` on demand (`src/lib/spotplayer.ts`) and reports progress
-with a 15 s heartbeat while the page is visible.
+with a 15 s heartbeat while the page is visible. Phase 4 moves the magazine's four real articles and the
+learning files from the JS bundle into PostgreSQL (`articles`, `files`) and the approved `Learn.tsx` /
+`Admin.tsx` pages read them from the API (`src/lib/library.ts` maps `FileDto`/`ArticleDto` onto the
+approved card markup; article bodies are fetched on open and rendered by `src/lib/md.ts`).
 
 Detailed per-module documentation: see `docs/api.md` (endpoints) and `docs/database.md` (schema).
 

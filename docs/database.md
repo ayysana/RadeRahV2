@@ -86,6 +86,24 @@ Migrations: `20261230093000_spotplayer_licences`, `20261230093100_spot_licence_u
 `20261230100000_progress_accumulated`. Losing `FIELD_ENCRYPTION_KEY` also makes licence keys unreadable
 (`forKey` then fails closed: the learner page reports the licence as unavailable instead of showing a wrong key).
 
+## 4c. Phase 4 — files and articles
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `files` | The learning files library. Either **stored by us** (`storageKey` = content-addressed object key `uploads/<sha256[0:2]>/<sha256>.<ext>`, with `sha256` and `sizeBytes`) or an **external link** (`externalUrl`, http/https only). `visibility` (`PUBLIC` \| `RESTRICTED`; restricted rows carry the `courseId` whose active enrolment is required to download) · `fileName`, `mimeType`, `format` (display label derived from the file extension on the server) · `downloadCount` · `createdBy`. Identical uploads intentionally share one object: an object is deleted only when the last row referencing its key is gone (application-level rule). CHECK `files_size_non_negative`. |
+| `articles` | The magazine ("مجلهٔ مهندسی") CMS: `id` (slug) · `title`, `intro`, `body` (Markdown, 20–200 000 chars) · `category`, `kicker`, cover fields (`cover`, `coverSmall`, `coverAlt`, `coverCaption`) · `author`, `authorRole` · `publishedAt` (null while `DRAFT`) · `tags[]` · `widget`/`schematic`/`relatedId` (approved interactive widgets, schematics and "related article" links of the design; `relatedId` must name an existing article) · `sortOrder` · `status` (`DRAFT` \| `PUBLISHED` \| `ARCHIVED`) · `viewCount` (incremented by public reads only) · `createdBy`. Indexes `(status, sortOrder)` and `(category)`. CHECK `articles_body_length`. An article referenced by another article's `relatedId` cannot be deleted (`409`). |
+
+Migrations: `20261230110000_files_articles` (tables + CHECKs) and `20261230110100_files_articles_updated_default`
+(DB default for `updatedAt`, required by `@updatedAt` to avoid drift). The four real articles of the approved
+design are part of the reference seed (`prisma/seed/reference-articles.ts`, generated from the approved
+content in `src/lib/articles.ts` by `scripts/gen-reference-articles.mjs`) — text, covers and widgets
+preserved verbatim. Like every reference row they are **inserted only when missing**: a re-seed never
+overwrites an article, so edits made in the CMS survive; to restore the original text, delete the article
+and re-seed.
+
+Object storage itself (S3-compatible: Garage, ArvanCloud, Liara, …) lives **outside** PostgreSQL: the
+database stores only the key and metadata. Backup therefore needs both (see §7).
+
 ## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction

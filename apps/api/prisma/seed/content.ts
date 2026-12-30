@@ -6,10 +6,25 @@
  */
 import { FieldCipher } from "../../src/crypto/field-cipher.js";
 import { REFERENCE_CATS, REFERENCE_COURSES, REFERENCE_MAJORS } from "./reference-catalog.js";
+import { REFERENCE_ARTICLES } from "./reference-articles.js";
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
 
 export async function seedReferenceContent(prisma: PrismaClient): Promise<Record<string, number>> {
-  const created = { majors: 0, categories: 0, courses: 0 };
+  const created = { majors: 0, categories: 0, courses: 0, articles: 0 };
+
+  // the approved magazine articles — inserted once, never overwritten (staff edits win afterwards)
+  for (const a of REFERENCE_ARTICLES) {
+    if (await prisma.article.findUnique({ where: { id: a.id } })) continue;
+    await prisma.article.create({
+      data: {
+        ...a,
+        tags: a.tags ?? [],
+        status: "PUBLISHED",
+        publishedAt: a.publishedAt ? new Date(a.publishedAt) : null,
+      },
+    });
+    created.articles += 1;
+  }
 
   for (const m of REFERENCE_MAJORS) {
     const exists = await prisma.major.findUnique({ where: { id: m.id } });

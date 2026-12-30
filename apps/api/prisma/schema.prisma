@@ -460,3 +460,68 @@ model SpotLicence {
   @@index([userId])
   @@map("spot_licences")
 }
+
+// ---------- فایل‌های آموزشی و مقالات (CMS) — Phase 4 ----------
+/// دسترسی به فایل: PUBLIC (همه) یا RESTRICTED (فقط ثبت‌نام‌شدگان دوره)
+enum FileVisibility {
+  PUBLIC
+  RESTRICTED
+}
+
+/// یک فایل کتابخانهٔ آموزشی: یا روی سرویس ذخیره‌سازی ما (storageKey) یا پیوند بیرونی (externalUrl)
+model StoredFile {
+  id            String         @id @default(cuid(1)) @db.VarChar(26)
+  title         String         @db.VarChar(200)
+  description   String         @db.VarChar(600)
+  category      String         @db.VarChar(60)
+  /// قالب نمایشی (PDF، ZIP…)
+  format        String         @db.VarChar(20)
+  fileName      String         @db.VarChar(255)
+  mimeType      String         @db.VarChar(120)
+  sizeBytes     Int
+  sha256        String?        @db.Char(64)
+  /// کلید شیء در سرویس ذخیره‌سازی
+  storageKey    String?        @db.VarChar(400)
+  externalUrl   String?        @db.VarChar(600)
+  visibility    FileVisibility @default(PUBLIC)
+  /// دورهٔ لازم برای دانلود فایل محدود
+  courseId      String?        @db.VarChar(60)
+  downloadCount Int            @default(0)
+  createdBy     String?        @db.VarChar(26)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @default(now()) @updatedAt
+
+  @@index([category, createdAt])
+  @@map("files")
+}
+
+/// مقالهٔ مجلهٔ مهندسی (متن Markdown) — مقالات واقعیِ تأییدشده با seed در پایگاه داده حفظ می‌شوند
+model Article {
+  id           String        @id @db.VarChar(80)
+  title        String        @db.VarChar(200)
+  intro        String        @db.VarChar(1000)
+  body         String
+  category     String        @db.VarChar(60)
+  kicker       String?       @db.VarChar(160)
+  cover        String?       @db.VarChar(400)
+  coverSmall   String?       @db.VarChar(400)
+  coverAlt     String?       @db.VarChar(300)
+  coverCaption String?       @db.VarChar(400)
+  author       String?       @db.VarChar(120)
+  authorRole   String?       @db.VarChar(120)
+  publishedAt  DateTime?
+  tags         String[]      @default([])
+  widget       String?       @db.VarChar(20)
+  schematic    String?       @db.VarChar(20)
+  relatedId    String?       @db.VarChar(80)
+  sortOrder    Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  viewCount    Int           @default(0)
+  createdBy    String?       @db.VarChar(26)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @default(now()) @updatedAt
+
+  @@index([status, sortOrder])
+  @@index([category])
+  @@map("articles")
+}

@@ -1,12 +1,23 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { EnrollmentDto, PrincipalDto, ReviewDto, ReviewUpsertInput } from "@raderah/shared";
+import type {
+  ArticleDto,
+  ArticleUpsertInput,
+  EnrollmentDto,
+  FileCreateExternalInput,
+  FileDto,
+  FileUploadQuery,
+  PrincipalDto,
+  ReviewDto,
+  ReviewUpsertInput,
+} from "@raderah/shared";
 import type { Cat, Major, SpecialCourse } from "./courses";
-import { FILES, type EduFile } from "./learn";
-import { ARTICLES, type Article } from "./articles";
+import type { EduFile } from "./learn";
+import type { Article } from "./articles";
 import { money, uid } from "./data";
-import { ApiError, api } from "./api";
+import { ApiError, api, uploadRaw } from "./api";
 import { isStaff, useAuth } from "./auth";
 import { useCatalog, toSpecialCourse, type CatalogStatus } from "./catalog";
+import { articleInputFor, toArticle, toEduFile } from "./library";
 
 /* ================= تایپ‌ها ================= */
 export interface WalletTx {
@@ -15,8 +26,8 @@ export interface WalletTx {
   title: string;
   amount: number; /* مثبت = شارژ، منفی = خرید */
 }
-/* رکورد محلی هر حساب: فقط کیف پول (تا فاز ۵ در localStorage). هویت، ثبت‌نام‌ها و نظرات
-   همیشه از سرور می‌آیند و با هر تغییر همگام می‌شوند. */
+/* رکورد محلی هر حساب: فقط کیف پول (تا فاز ۵) و تاریخچهٔ تراکنش‌های نمایشی. هویت، ثبت‌نام‌ها و
+   نظرات همیشه از سرور می‌آیند. */
 export interface User {
   id: string;
   name: string;
@@ -37,47 +48,28 @@ export interface ContactMsg {
   body: string;
   date: number;
 }
+export interface LibraryFile extends EduFile {
+  visibility?: "PUBLIC" | "RESTRICTED";
+  courseId?: string;
+}
+export interface UploadBody {
+  data: ArrayBuffer;
+  contentType: string;
+  fileName: string;
+}
 interface State {
   users: User[];
+  /* فایل‌ها و مقالات از سرور می‌آیند (GET /files, GET /articles) */
   files: EduFile[];
   articles: Article[];
+  /* پیام‌های فرم تماس: محلی تا فاز ۷ */
   messages: ContactMsg[];
-  /* شناسهٔ مواردی که مدیریت ساخته یا ویرایش کرده — نسخهٔ مدیریت بر نسخهٔ مرجعِ کد مقدم است */
-  editedIds: ContentFlags;
-  /* شناسهٔ موارد مرجعی که مدیریت حذف کرده — حذف آن‌ها پس از بارگذاری مجدد هم پایدار می‌ماند */
-  hidden: ContentFlags;
 }
-
-/* ================= ادغام دادهٔ مرجع و دادهٔ ذخیره‌شده (فایل‌ها و مقالات تا فاز ۴) ================= */
-interface ContentFlags { files: string[]; articles: string[] }
-const noFlags = (): ContentFlags => ({ files: [], articles: [] });
-
-const mergeContent = <T extends { id: string }>(
-  fresh: T[],
-  saved: T[] | undefined,
-  edited: string[],
-  hidden: string[],
-): T[] => {
-  const editedSet = new Set(edited);
-  const hiddenSet = new Set(hidden);
-  const freshIds = new Set(fresh.map((x) => x.id));
-  /* مواردی که مدیریت از صفر ساخته و در کد مرجع وجود ندارند */
-  const adminMade = (Array.isArray(saved) ? saved : []).filter(
-    (x) => !freshIds.has(x.id) && !hiddenSet.has(x.id),
-  );
-  const base = fresh
-    .filter((x) => !hiddenSet.has(x.id))
-    .map((x) => {
-      const s = saved?.find((y) => y.id === x.id);
-      return s && editedSet.has(x.id) ? s : x;
-    });
-  return [...adminMade, ...base];
-};
 
 /* ================= بذر داده ================= */
 const NOW = Date.now();
 
-/* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند و از دادهٔ ذخیره‌شده حذف می‌شوند */
+/* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند */
 const LEGACY_DEMO_IDS = new Set(["u-admin", "u-demo", "u-3", "u-4"]);
 
 const seedMessages: ContactMsg[] = [
@@ -85,38 +77,20 @@ const seedMessages: ContactMsg[] = [
   { id: uid(), name: "مینا اسکندری", email: "mina@yahoo.com", subject: "همکاری آموزشی", body: "سلام، مدرس مهندسی برق هستم؛ برای ارائهٔ دوره از چه مسیری همکاری کنیم؟", date: NOW - 3 * 864e5 },
 ];
 
-const seedState = (): State => ({
-  users: [],
-  files: FILES,
-  articles: ARTICLES,
-  messages: seedMessages,
-  editedIds: noFlags(),
-  hidden: noFlags(),
-});
+const seedState = (): State => ({ users: [], files: [], articles: [], messages: seedMessages });
 
 const LS_KEY = "raderah:v2";
-
+/* فقط کیف پول/تاریخچهٔ حساب‌های واقعیِ همین مرورگر در localStorage می‌ماند (تا فاز ۵) */
 const load = (): State => {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
-      const s = JSON.parse(raw) as Partial<State> & { reviews?: unknown };
-      /* سازگاری با دادهٔ ذخیره‌شدهٔ نسخه‌های قبلی: آرایه‌های پرچم نبودند */
-      const edited = s.editedIds ?? noFlags();
-      const hidden = s.hidden ?? noFlags();
-      /* هویت، دوره‌ها و نظرات دیگر در localStorage نیستند؛ فقط رکوردهای حساب‌های واقعی می‌مانند */
-      const users = (Array.isArray(s.users) ? s.users : []).filter((u) => !LEGACY_DEMO_IDS.has(u.id) && typeof u.id === "string");
-      if (Array.isArray(s.files) && s.files.length) {
-        const fresh = seedState();
-        return {
-          users,
-          files: mergeContent(fresh.files, s.files, edited.files, hidden.files),
-          articles: mergeContent(fresh.articles, s.articles, edited.articles, hidden.articles),
-          messages: Array.isArray(s.messages) ? s.messages : [],
-          editedIds: { files: edited.files, articles: edited.articles },
-          hidden: { files: hidden.files, articles: hidden.articles },
-        } as State;
-      }
+      const s = JSON.parse(raw) as Partial<State>;
+      const users = (Array.isArray(s.users) ? s.users : []).filter(
+        (u) => !LEGACY_DEMO_IDS.has(u.id) && typeof u.id === "string",
+      );
+      const messages = Array.isArray(s.messages) ? s.messages : [];
+      return { users, files: [], articles: [], messages } as State;
     }
   } catch {
     /* داده خراب — بذر دوباره */
@@ -179,11 +153,14 @@ interface Ctx {
   /** کارمند: تأیید یا رد نظر با دلیل */
   moderateReview: (id: string, status: "APPROVED" | "REJECTED", reason?: string) => Promise<string | null>;
   addFunds: (amount: number) => void; /* کیف پول محلی تا فاز ۵ */
-  /* فایل‌ها و مقالات: محلی تا فاز ۴ */
-  saveFile: (f: EduFile) => void;
-  delFile: (id: string) => void;
-  saveArticle: (a: Article) => void;
-  delArticle: (id: string) => void;
+  /* کتابخانهٔ فایل‌ها و مقالات (سرور) */
+  libraryStatus: "idle" | "loading" | "ready" | "error";
+  libraryError: string | null;
+  refreshLibrary: () => Promise<void>;
+  saveFile: (f: LibraryFile, upload?: UploadBody) => Promise<string | null>;
+  delFile: (id: string) => Promise<string | null>;
+  saveArticle: (a: Article, extra?: Partial<ArticleUpsertInput>) => Promise<string | null>;
+  delArticle: (id: string) => Promise<string | null>;
   sendMsg: (m: Omit<ContactMsg, "id" | "date">) => void;
   resetDemo: () => void;
 }
@@ -254,8 +231,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const patchUser = (id: string, fn: (u: User) => User) =>
     setState((s) => ({ ...s, users: s.users.map((u) => (u.id === id ? fn(u) : u)) }));
 
+  /* کتابخانه: فایل‌ها و مقالات از سرور */
+  const [libraryStatus, setLibraryStatus] = useState<Ctx["libraryStatus"]>("idle");
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const refreshLibrary = async () => {
+    setLibraryStatus("loading");
+    try {
+      const [files, articles] = await Promise.all([
+        api<FileDto[]>("files?page=1&pageSize=100"),
+        api<ArticleDto[]>("articles?page=1&pageSize=100"),
+      ]);
+      setState((s) => ({
+        ...s,
+        files: (Array.isArray(files) ? files : []).map(toEduFile),
+        articles: (Array.isArray(articles) ? articles : []).map(toArticle),
+      }));
+      setLibraryStatus("ready");
+      setLibraryError(null);
+    } catch (e) {
+      setLibraryStatus("error");
+      setLibraryError((e as ApiError).message ?? "بارگذاری فایل‌ها و مقالات ممکن نشد.");
+    }
+  };
+  // reloaded when a staff session starts (staff see drafts too)
+  useEffect(() => {
+    void refreshLibrary();
+  }, [principal?.id]);
+
   const value: Ctx = {
-    state, user, ready: auth.status !== "loading", toasts, toast,
+    state,
+    user,
+    ready: auth.status !== "loading",
+    toasts,
+    toast,
 
     majors: catalog.majors,
     courses: catalog.courses,
@@ -274,6 +282,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     myReviews,
     refreshReviews,
+
+    libraryStatus,
+    libraryError,
+    refreshLibrary,
 
     logout: () => {
       void auth.logout();
@@ -349,50 +361,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toast(`${money(amount)} به کیف پولت اضافه شد.`);
     },
 
-    saveFile: (f) => {
-      setState((s) => {
-        const exists = s.files.some((x) => x.id === f.id);
-        const files = exists ? s.files.map((x) => (x.id === f.id ? f : x)) : [f, ...s.files];
-        return {
-          ...s,
-          files,
-          editedIds: { ...s.editedIds, files: s.editedIds.files.includes(f.id) ? s.editedIds.files : [...s.editedIds.files, f.id] },
-          hidden: { ...s.hidden, files: s.hidden.files.filter((id) => id !== f.id) },
-        };
-      });
-      toast("فایل ذخیره شد.");
-    },
-    delFile: (id) => {
-      setState((s) => ({
-        ...s,
-        files: s.files.filter((f) => f.id !== id),
-        editedIds: { ...s.editedIds, files: s.editedIds.files.filter((x) => x !== id) },
-        hidden: { ...s.hidden, files: s.hidden.files.includes(id) ? s.hidden.files : [...s.hidden.files, id] },
-      }));
-      toast("فایل حذف شد.", "info");
+    saveFile: async (f, upload) => {
+      try {
+        const exists = state.files.some((x) => x.id === f.id);
+        if (upload) {
+          const q = new URLSearchParams({ fileName: upload.fileName, title: f.title, description: f.desc, category: f.category, format: f.format, ...(f.visibility ? { visibility: f.visibility } : {}), ...(f.courseId ? { courseId: f.courseId } : {}) }).toString();
+          await uploadRaw(`files/upload?${q}`, upload.data, upload.contentType);
+          toast("فایل ذخیره شد.");
+        } else if (exists) {
+          await api(`files/${f.id}`, { method: "PATCH", body: { title: f.title, description: f.desc, category: f.category, format: f.format, visibility: f.visibility, courseId: f.courseId } satisfies Partial<FileCreateExternalInput> });
+          toast("فایل ذخیره شد.");
+        } else {
+          await api<FileDto>("files", { method: "POST", body: { title: f.title, description: f.desc, category: f.category, format: f.format, externalUrl: f.url, visibility: f.visibility, courseId: f.courseId } satisfies Partial<FileCreateExternalInput> });
+          toast("فایل ذخیره شد.");
+        }
+        await refreshLibrary();
+        return null;
+      } catch (e) {
+        return errText(e, "ذخیرهٔ فایل ممکن نشد.");
+      }
     },
 
-    saveArticle: (a) => {
-      setState((s) => {
-        const exists = s.articles.some((x) => x.id === a.id);
-        const articles = exists ? s.articles.map((x) => (x.id === a.id ? a : x)) : [a, ...s.articles];
-        return {
-          ...s,
-          articles,
-          editedIds: { ...s.editedIds, articles: s.editedIds.articles.includes(a.id) ? s.editedIds.articles : [...s.editedIds.articles, a.id] },
-          hidden: { ...s.hidden, articles: s.hidden.articles.filter((id) => id !== a.id) },
-        };
-      });
-      toast("مقاله ذخیره شد.");
+    delFile: async (id) => {
+      try {
+        await api(`files/${id}`, { method: "DELETE" });
+        await refreshLibrary();
+        toast("فایل حذف شد.", "info");
+        return null;
+      } catch (e) {
+        return errText(e, "حذف فایل ممکن نشد.");
+      }
     },
-    delArticle: (id) => {
-      setState((s) => ({
-        ...s,
-        articles: s.articles.filter((a) => a.id !== id),
-        editedIds: { ...s.editedIds, articles: s.editedIds.articles.filter((x) => x !== id) },
-        hidden: { ...s.hidden, articles: s.hidden.articles.includes(id) ? s.hidden.articles : [...s.hidden.articles, id] },
-      }));
-      toast("مقاله حذف شد.", "info");
+
+    saveArticle: async (a, extra) => {
+      try {
+        const exists = state.articles.some((x) => x.id === a.id);
+        await api<ArticleDto>(`articles${exists ? `/${a.id}` : ""}`, { method: exists ? "PATCH" : "POST", body: articleInputFor(a, extra) });
+        await refreshLibrary();
+        toast("مقاله ذخیره شد.");
+        return null;
+      } catch (e) {
+        return errText(e, "ذخیرهٔ مقاله ممکن نشد.");
+      }
+    },
+
+    delArticle: async (id) => {
+      try {
+        await api(`articles/${id}`, { method: "DELETE" });
+        await refreshLibrary();
+        toast("مقاله حذف شد.", "info");
+        return null;
+      } catch (e) {
+        return errText(e, "حذف مقاله ممکن نشد.");
+      }
     },
 
     sendMsg: (m) => {
@@ -403,7 +424,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     resetDemo: () => {
       localStorage.removeItem(LS_KEY);
       setState(seedState());
-      toast("داده‌های دمو بازنشانی شد.", "info");
+      void refreshLibrary();
+      toast("داده‌های محلی بازنشانی شد.", "info");
     },
   };
 

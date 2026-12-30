@@ -88,9 +88,12 @@ export default function Watch() {
     createPlayer(hostRef.current)
       .then(async (sp) => {
         handle = sp;
-        if (cancelled) { void sp.Hide().catch(() => undefined); return; }
+        if (cancelled) { void Promise.resolve(sp.Hide()).catch(() => undefined); return; }
+        // the real player does not always return promises: normalise before racing the timeout
         await withTimeout(
-          sp.Open(licence.key!, licence.courseIds.length === 1 ? licence.courseIds[0] : undefined, current!.spotItemId!),
+          Promise.resolve(
+            sp.Open(licence.key!, licence.courseIds.length === 1 ? licence.courseIds[0] : undefined, current!.spotItemId!),
+          ),
           OPEN_TIMEOUT_MS,
         );
         if (!cancelled) setPlayer("playing");
@@ -100,7 +103,7 @@ export default function Watch() {
       });
     return () => {
       cancelled = true;
-      void handle?.Hide().catch(() => undefined);
+      void Promise.resolve(handle?.Hide()).catch(() => undefined);
     };
   }, [current?.id, licence?.status, licence?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 

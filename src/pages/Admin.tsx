@@ -75,6 +75,8 @@ export default function Admin() {
   const [enrollmentsTotal, setEnrollmentsTotal] = useState<number | null>(null);
   const [rejecting, setRejecting] = useState<ReviewDto | null>(null);
   const [lessonsFor, setLessonsFor] = useState<CourseDto | null>(null);
+  /* فایل آپلودی (اختیاری) در مودال فایل */
+  const [pendingUpload, setPendingUpload] = useState<{ data: ArrayBuffer; contentType: string; fileName: string } | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
   /* فرم دوره */
@@ -191,7 +193,13 @@ export default function Admin() {
     });
 
   /* ---------- فایل ---------- */
+  const onDelete = async (what: "file" | "article", run: () => Promise<string | null>) => {
+    const err = await run();
+    if (err) toast(err, "err");
+  };
+
   const openFile = (f?: EduFile) => {
+    setPendingUpload(null);
     if (f) { setFileForm({ ...f }); setFileIsNew(false); }
     else {
       setFileIsNew(true);
@@ -434,7 +442,7 @@ export default function Admin() {
               </div>
               <p className="rounded-xl border border-slate-800 bg-ink2/50 p-4 text-xs leading-6 text-slate-500">
                 برای انتشار فایل آموزشی، عنوان، دسته، قالب و «لینک دانلود» فایل واقعی را وارد کنید؛ فایل بلافاصله در بخش
-                «فایل‌های آموزشی» نمایش داده می‌شود. <span className="mr-1 font-bold text-saff">این بخش فعلاً روی دادهٔ همین مرورگر کار می‌کند و در فاز ۴ به سرور متصل می‌شود.</span>
+                «فایل‌های آموزشی» نمایش داده می‌شود. <span className="mr-1 font-bold text-saff">فایل‌ها و مقالات در پایگاه داده ذخیره می‌شوند و بلافاصله در سایت منتشر می‌شوند.</span>
               </p>
               <div className="space-y-3">
                 {state.files.map((f) => (
@@ -450,7 +458,7 @@ export default function Admin() {
                     <button onClick={() => openFile(f)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-turq hover:text-turq" title="ویرایش">
                       <IcEdit className="h-4 w-4" />
                     </button>
-                    <button onClick={() => delFile(f.id)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-coral hover:text-coral" title="حذف">
+                    <button onClick={() => void onDelete("file", () => delFile(f.id))} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-coral hover:text-coral" title="حذف">
                       <IcTrash className="h-4 w-4" />
                     </button>
                   </div>
@@ -473,7 +481,7 @@ export default function Admin() {
               </div>
               <p className="rounded-xl border border-slate-800 bg-ink2/50 p-4 text-xs leading-6 text-slate-500">
                 متن مقاله به قالب Markdown نوشته می‌شود؛ عنوان‌ها با «## »، فهرست با «- »، پررنگ با «**متن**»
-                و پیوند با «[متن](نشانی)». زمان مطالعه و فهرست مطالب به‌صورت خودکار محاسبه می‌شوند. <span className="mr-1 font-bold text-saff">این بخش فعلاً روی دادهٔ همین مرورگر کار می‌کند و در فاز ۴ به سرور متصل می‌شود.</span>
+                و پیوند با «[متن](نشانی)». زمان مطالعه و فهرست مطالب به‌صورت خودکار محاسبه می‌شوند. <span className="mr-1 font-bold text-saff">فایل‌ها و مقالات در پایگاه داده ذخیره می‌شوند و بلافاصله در سایت منتشر می‌شوند.</span>
               </p>
               <div className="space-y-3">
                 {state.articles.map((a) => (
@@ -489,7 +497,7 @@ export default function Admin() {
                     <button onClick={() => openArticle(a)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-turq hover:text-turq" title="ویرایش">
                       <IcEdit className="h-4 w-4" />
                     </button>
-                    <button onClick={() => delArticle(a.id)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-coral hover:text-coral" title="حذف">
+                    <button onClick={() => void onDelete("article", () => delArticle(a.id))} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-coral hover:text-coral" title="حذف">
                       <IcTrash className="h-4 w-4" />
                     </button>
                   </div>
@@ -713,6 +721,21 @@ export default function Admin() {
               <input value={fileForm.size ?? ""} onChange={(e) => setFileForm({ ...fileForm, size: e.target.value })} className="inp" placeholder="مثلاً ۲.۴ مگابایت" />
             </label>
             <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">آپلود فایل (اختیاری — تا ۲۵ مگابایت؛ اگر فایلی انتخاب کنی لینک لازم نیست)</span>
+              <input
+                type="file"
+                className="inp cursor-pointer file:ml-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-turq/15 file:px-3 file:py-1 file:text-turq"
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  if (!picked) { setPendingUpload(null); return; }
+                  if (picked.size > 25 * 1024 * 1024) { toast("فایل بزرگ‌تر از ۲۵ مگابایت است.", "err"); e.target.value = ""; return; }
+                  void picked.arrayBuffer().then((data) =>
+                    setPendingUpload({ data, contentType: picked.type || "application/octet-stream", fileName: picked.name }),
+                  );
+                }}
+              />
+            </label>
+            <label className="block">
               <span className="mb-1.5 block text-xs font-bold text-slate-400">لینک دانلود فایل</span>
               <input value={fileForm.url} onChange={(e) => setFileForm({ ...fileForm, url: e.target.value })} className="inp" dir="ltr" placeholder="https://…" />
             </label>
@@ -720,8 +743,12 @@ export default function Admin() {
               <button
                 onClick={() => {
                   if (fileForm.title.trim().length < 3) { toast("عنوان فایل را بنویس.", "err"); return; }
-                  if (!fileForm.url.trim()) { toast("لینک دانلود فایل لازم است.", "err"); return; }
-                  saveFile(fileForm); setFileForm(null);
+                  if (!pendingUpload && !fileForm.url.trim()) { toast("خود فایل را انتخاب کن یا لینک دانلود آن را بنویس.", "err"); return; }
+                  void (async () => {
+                    const err = await saveFile(fileForm, pendingUpload ?? undefined);
+                    if (err) { toast(err, "err"); return; }
+                    setFileForm(null);
+                  })();
                 }}
                 className="btn-saff flex-1 justify-center"
               >
@@ -795,7 +822,11 @@ export default function Admin() {
                   if (articleForm.title.trim().length < 3) { toast("عنوان مقاله را بنویس.", "err"); return; }
                   if (articleForm.intro.trim().length < 10) { toast("چکیدهٔ مقاله را کامل‌تر بنویس.", "err"); return; }
                   if (articleForm.body.trim().length < 20) { toast("متن مقاله را کامل‌تر بنویس.", "err"); return; }
-                  saveArticle(articleForm); setArticleForm(null);
+                  void (async () => {
+                    const err = await saveArticle(articleForm);
+                    if (err) { toast(err, "err"); return; }
+                    setArticleForm(null);
+                  })();
                 }}
                 className="btn-saff flex-1 justify-center"
               >

@@ -118,6 +118,39 @@ async function envelope<T>(path: string, options: RequestOptions = {}): Promise<
   throw new ApiError(err?.code ?? (status >= 500 ? ApiErrorCode.INTERNAL : ApiErrorCode.EXTENDED), message, status, err?.details, err?.requestId);
 }
 
+/** Uploads a binary body (raw) to an API route; same envelope/error handling as `api`. */
+export async function uploadRaw<T>(path: string, data: ArrayBuffer | Blob, contentType: string): Promise<T> {
+  const method = "POST";
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": contentType };
+  const csrf = cookieValue(CSRF_COOKIE);
+  if (csrf) headers["x-csrf-token"] = csrf;
+  let res: Response;
+  try {
+    res = await fetch(apiPath(path), { method, headers, body: data as Blob, credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new ApiError(ApiErrorCode.SERVICE_UNAVAILABLE, "ارتباط با سرور برقرار نشد؛ اینترنتت را بررسی کن و دوباره تلاش کن.", 0);
+  }
+  let payload: unknown = null;
+  try {
+    payload = await res.json();
+  } catch {
+    /* non-JSON body */
+  }
+  if (res.ok) return (payload as ApiOk<T> | null)?.data as T;
+  const err = (payload as ApiErrorBody | null)?.error;
+  const status = res.status;
+  const message =
+    err?.message ??
+    (status === 413
+      ? "فایل خیلی بزرگ است."
+      : status === 415
+        ? "این قالب فایل پشتیبانی نمی‌شود."
+        : status >= 500
+          ? "یک مشکل داخلی پیش آمد؛ کمی بعد دوباره تلاش کن."
+          : "درخواست انجام نشد.");
+  throw new ApiError(err?.code ?? (status >= 500 ? ApiErrorCode.INTERNAL : ApiErrorCode.EXTENDED), message, status, err?.details, err?.requestId);
+}
+
 export const get = <T>(path: string, query?: RequestOptions["query"]) => api<T>(path, { query });
 export const post = <T>(path: string, body?: unknown) => api<T>(path, { method: "POST", body });
 export const patch = <T>(path: string, body?: unknown) => api<T>(path, { method: "PATCH", body });

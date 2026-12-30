@@ -126,6 +126,24 @@ const baseSchema = z.object({
   SPOTPLAYER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
   /** outbound cookie-sync requests per IP per minute (/spotx) */
   SPOTX_MAX_PER_IP_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(30),
+
+  // ---- object storage (S3 compatible: Garage, ArvanCloud, Liara Space, …) ----
+  STORAGE_DRIVER: z.enum(["memory", "s3"]).default("memory"),
+  S3_ENDPOINT: z.string().trim().default(""),
+  /** must equal the storage service's region (Garage: `s3_region` in its config; ours is "raderah") */
+  S3_REGION: z.string().trim().default("raderah"),
+  S3_BUCKET: z.string().trim().default(""),
+  S3_ACCESS_KEY_ID: z.string().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().default(""),
+  /** Garage and most S3-compatible services use path-style addressing */
+  S3_FORCE_PATH_STYLE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  /** largest upload accepted through the API (multipart bodies are rejected above this) */
+  UPLOAD_MAX_MB: z.coerce.number().int().min(1).max(200).default(25),
+  /** download links handed to clients stay valid this long */
+  DOWNLOAD_LINK_SECONDS: z.coerce.number().int().min(60).max(7 * 86_400).default(600),
 });
 
 export type Env = z.infer<typeof baseSchema>;
@@ -190,6 +208,20 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
       path: ["SMTP_HOST"],
       message: "SMTP_HOST is required when MAIL_PROVIDER=smtp",
     });
+  }
+  if (env.STORAGE_DRIVER !== "s3") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["STORAGE_DRIVER"],
+      message: "production requires S3-compatible storage (STORAGE_DRIVER=s3); the in-memory driver is refused",
+    });
+  } else {
+    for (const key of ["S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const) {
+      if (!env[key]) ctx.addIssue({ code: "custom", path: [key], message: `${key} is required when STORAGE_DRIVER=s3` });
+    }
+    if (env.S3_ENDPOINT && !/^https:\/\/\S+$/.test(env.S3_ENDPOINT)) {
+      ctx.addIssue({ code: "custom", path: ["S3_ENDPOINT"], message: "production requires an https:// S3_ENDPOINT" });
+    }
   }
   if (env.SPOTPLAYER_PROVIDER !== "panel") {
     ctx.addIssue({

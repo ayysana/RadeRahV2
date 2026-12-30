@@ -1,9 +1,12 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { FILE_CATS, FILE_FORMATS, type FileFormat } from "../lib/learn";
 import { ARTICLE_CATS, readingTime, type Article } from "../lib/articles";
 import { fa, jDate } from "../lib/data";
 import { useStore } from "../lib/store";
+import { ApiError, api } from "../lib/api";
+import { toArticle } from "../lib/library";
+import type { ArticleDto } from "@raderah/shared";
 import {
   Avatar, Crumbs, IcArrow, IcClock, IcDownload, IcFile, IcNews, IcSearch,
   Reveal, SectionHead,
@@ -367,10 +370,23 @@ export function LearnArticles() {
    ============================================================ */
 export function ArticleDetail() {
   const { id } = useParams();
-  const { state } = useStore();
-  const a = state.articles.find((x) => x.id === id);
+  const { state, libraryStatus } = useStore();
+  /* متن کامل مقاله از سرور خوانده می‌شود (فهرست بدون متن است)؛ کارمند پیش‌نویس را هم می‌بیند */
+  const [full, setFull] = useState<Article | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setFull(null);
+    setMissing(false);
+    if (!id) return;
+    api<ArticleDto>(`articles/${id}`)
+      .then((d) => { if (alive) setFull(toArticle(d)); })
+      .catch(() => { if (alive) setMissing(true); });
+    return () => { alive = false; };
+  }, [id]);
 
-  if (!a) {
+  const a = full ?? state.articles.find((x) => x.id === id);
+  if (!a && (missing || (libraryStatus === "ready" && !full))) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 px-4 pt-16 text-center">
         <p className="font-display text-3xl text-slate-200">مقاله‌ای با این نشانی پیدا نشد!</p>
@@ -378,6 +394,15 @@ export function ArticleDetail() {
       </div>
     );
   }
+
+  if (!a) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center px-4 pt-16">
+        <p className="text-sm text-slate-500">در حال بارگذاری مقاله…</p>
+      </div>
+    );
+  }
+
 
   /* ویجت‌های تعاملی متن — کلید همان متن نشانه‌گذار \[...\] است */
   const widgets: Record<string, ReactNode> = {

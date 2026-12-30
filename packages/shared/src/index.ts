@@ -583,3 +583,98 @@ export const enrollmentStatusSchema = z.object({
 });
 export type EnrollmentQuery = z.infer<typeof enrollmentQuerySchema>;
 export type EnrollmentStatusInput = z.infer<typeof enrollmentStatusSchema>;
+
+/* ================= Files library & articles (Phase 4) ================= */
+export type FileVisibility = "PUBLIC" | "RESTRICTED";
+export interface FileDto {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  format: string;
+  sizeBytes: number;
+  mimeType: string;
+  visibility: FileVisibility;
+  courseId: string | null;
+  downloadCount: number;
+  /** true when the download link points to another site (the file is not stored by us) */
+  external: boolean;
+  createdAt: string;
+}
+const fileCore = {
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().max(600).optional(),
+  category: z.string().trim().min(1).max(60),
+  format: z.string().trim().min(1).max(20),
+  visibility: z.enum(["PUBLIC", "RESTRICTED"]).optional(),
+  courseId: z.string().trim().min(1).max(60).optional(),
+};
+export const fileUploadQuerySchema = z.object({
+  ...fileCore,
+  fileName: z.string().trim().min(1).max(255),
+});
+export type FileUploadQuery = z.infer<typeof fileUploadQuerySchema>;
+export const fileCreateExternalSchema = z.object({
+  ...fileCore,
+  sizeBytes: z.coerce.number().int().min(0).max(10 * 1024 ** 3).optional(),
+  mimeType: z.string().trim().max(120).optional(),
+  externalUrl: z.string().trim().url().max(600).refine((u) => /^https?:\/\//i.test(u), "لینک باید با http یا https شروع شود"),
+});
+export type FileCreateExternalInput = z.infer<typeof fileCreateExternalSchema>;
+export const fileUpdateSchema = fileCreateExternalSchema.partial().extend({ externalUrl: z.string().trim().url().max(600).optional() });
+export type FileUpdateInput = z.infer<typeof fileUpdateSchema>;
+export const fileQuerySchema = searchSchema.extend({ category: z.string().trim().min(1).max(60).optional() });
+export type FileQuery = z.infer<typeof fileQuerySchema>;
+
+export interface ArticleDto {
+  id: string;
+  title: string;
+  intro: string;
+  body: string;
+  category: string;
+  kicker: string | null;
+  cover: string | null;
+  coverSmall: string | null;
+  coverAlt: string | null;
+  coverCaption: string | null;
+  author: string | null;
+  authorRole: string | null;
+  publishedAt: string | null;
+  tags: string[];
+  widget: string | null;
+  schematic: string | null;
+  relatedId: string | null;
+  sortOrder: number;
+  status: ContentStatus;
+  viewCount: number;
+  readingMinutes: number;
+  wordCount: number;
+}
+const articleCore = {
+  title: z.string().trim().min(3).max(200),
+  intro: z.string().trim().min(10).max(1000),
+  body: z.string().trim().min(20).max(200_000),
+  category: z.string().trim().min(1).max(60),
+  kicker: z.string().trim().max(160).optional(),
+  cover: z.string().trim().max(400).optional(),
+  coverSmall: z.string().trim().max(400).optional(),
+  coverAlt: z.string().trim().max(300).optional(),
+  coverCaption: z.string().trim().max(400).optional(),
+  author: z.string().trim().max(120).optional(),
+  authorRole: z.string().trim().max(120).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
+  widget: z.enum(["voltdrop", "rpm", "torque", "heater"]).optional(),
+  schematic: z.enum(["cells"]).optional(),
+  relatedId: z.string().trim().min(2).max(80).optional(),
+  sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+  status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(),
+};
+export const articleUpsertSchema = z.object({ id: slug, ...articleCore });
+export type ArticleUpsertInput = z.infer<typeof articleUpsertSchema>;
+export const articleUpdateSchema = articleUpsertSchema.partial();
+export type ArticleUpdateInput = z.infer<typeof articleUpdateSchema>;
+export const articleQuerySchema = searchSchema.extend({
+  category: z.string().trim().min(1).max(60).optional(),
+  status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(), // staff only
+});
+export type ArticleQuery = z.infer<typeof articleQuerySchema>;

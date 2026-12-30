@@ -27,6 +27,11 @@ watch on `/#/courses/<major>/<cat>/<course>/watch` (SpotPlayer web player + pres
 `SPOTPLAYER_PROVIDER=mock` (default outside production) never contacts SpotPlayer; production requires
 `panel` + `SPOTPLAYER_API_KEY` and has not been verified against a live account.
 
+Files and articles (Phase 4): the learning files library (`/api/v1/files`, staff upload ≤ 25 MB or external
+links, `RESTRICTED` files need an active enrolment) is stored in S3-compatible object storage
+(`STORAGE_DRIVER=s3` in production; `memory` elsewhere) and the magazine's four real articles are managed
+through the articles CMS (`/api/v1/articles`, Markdown bodies, drafts invisible until published).
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 
