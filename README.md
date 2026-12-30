@@ -59,6 +59,13 @@ wallet, staff login answers strangers uniformly, staff-stored links are `http(s)
 database level, and `npm audit` shows no reachable critical/high advisory. `scripts/storage-smoke.mjs` verifies the
 S3 driver against a real endpoint.
 
+Testing and deployment (Phases 9–10): `npm run test:e2e` runs 10 Playwright journeys (student and staff) against the
+production build and the real API; CI has eight jobs (static, build, API tests on PostgreSQL/Redis/Garage, E2E, web tests,
+Docker images incl. `nginx -t` on the TLS template, audit). `scripts/deploy.sh` = validate env (the env file is parsed,
+never `source`d) → backup → build → migrate → up → health → HTTP smoke → storage smoke inside the api container.
+Downloads: the API talks to Garage on the private network and signs links for `S3_PUBLIC_ENDPOINT` (`https://files.<domain>`,
+proxied by nginx with `Host` preserved — needs a DNS record and the certificate to include the name).
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

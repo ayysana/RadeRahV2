@@ -3,7 +3,8 @@
 #   1) validates the environment file (required keys, no placeholders, no wildcard CORS)
 #   2) validates compose rendering, 3) backs up the database, 4) builds images (keeps rollback tags),
 #   5) runs migrations (prisma migrate deploy), 6) starts services and waits for readiness,
-#   7) runs the smoke checks. Never removes volumes, never drops data.
+#   7) runs the HTTP smoke checks, 8) the object-storage smoke inside the api container
+#      (put → get → presigned download through S3_PUBLIC_ENDPOINT → delete). Never removes volumes, never drops data.
 #
 # Usage: scripts/deploy.sh [--skip-backup] [--skip-build]
 set -euo pipefail
@@ -35,7 +36,8 @@ grep -q '^NODE_ENV=production' "$ENV_FILE" || die "NODE_ENV must be production i
 
 log "validating compose rendering"
 mkdir -p "$ROOT_DIR/infra/runtime" "$ROOT_DIR/infra/certbot/conf" "$ROOT_DIR/infra/certbot/www"
-sed "s#public_endpoint = .*#public_endpoint = \"${S3_PUBLIC_ENDPOINT}\"#" "$ROOT_DIR/infra/garage/garage.prod.toml" > "$ROOT_DIR/infra/runtime/garage.toml"
+# Garage's own public endpoint (informational for Garage; the API signs links for S3_PUBLIC_ENDPOINT itself)
+sed "s#public_endpoint = .*#public_endpoint = \"${S3_PUBLIC_ENDPOINT:-$S3_ENDPOINT}\"#" "$ROOT_DIR/infra/garage/garage.prod.toml" > "$ROOT_DIR/infra/runtime/garage.toml"
 compose config --quiet
 
 if [ "$SKIP_BACKUP" = "0" ]; then
@@ -47,6 +49,7 @@ if [ "$SKIP_BUILD" = "0" ]; then
   tag_rollback_images
   log "building images"
   GIT_SHA="${GIT_SHA:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+  export GIT_SHA # web image label + api APP_VERSION (${GIT_SHA} in docker-compose.prod.yml)
   compose build --pull api web
 fi
 
@@ -64,5 +67,18 @@ wait_http "$scheme://$host_for_curl/healthz" 200 30 2
 
 log "smoke checks"
 "$SCRIPT_DIR/smoke.sh" || die "deployed but smoke checks failed — inspect with 'docker compose -f $COMPOSE_FILE --env-file $ENV_FILE logs api web' or run scripts/rollback.sh"
+
+# inside the api container: private path to the object store, plus a presigned download through S3_PUBLIC_ENDPOINT
+# (exit 3 = that public endpoint is unreachable from inside the host itself — hairpin/DNS — and needs a browser check)
+log "storage smoke: put → get → presigned download → delete → bucket check"
+set +e
+compose exec -T api node /app/scripts/storage-smoke.mjs
+smoke_rc=$?
+set -e
+case "$smoke_rc" in
+  0) ;;
+  3) warn "object storage answers on the private network, but https://${S3_PUBLIC_ENDPOINT#https://} was not reachable from inside the host. Download one file in a browser; if links fail, check the files. DNS record and the certificate (docs/deployment.md)." ;;
+  *) die "object storage smoke failed (code $smoke_rc) — presigned downloads will fail; see docs/deployment.md" ;;
+esac
 compose images
 log "deploy complete: $scheme://$RR_SERVER_NAME"

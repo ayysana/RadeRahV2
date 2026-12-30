@@ -130,6 +130,8 @@ const baseSchema = z.object({
   // ---- object storage (S3 compatible: Garage, ArvanCloud, Liara Space, …) ----
   STORAGE_DRIVER: z.enum(["memory", "s3"]).default("memory"),
   S3_ENDPOINT: z.string().trim().default(""),
+  /** https origin presigned download links are signed for (nginx → object store); empty = same as S3_ENDPOINT */
+  S3_PUBLIC_ENDPOINT: z.string().trim().default(""),
   /** must equal the storage service's region (Garage: `s3_region` in its config; ours is "raderah") */
   S3_REGION: z.string().trim().default("raderah"),
   S3_BUCKET: z.string().trim().default(""),
@@ -236,8 +238,22 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
     for (const key of ["S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const) {
       if (!env[key]) ctx.addIssue({ code: "custom", path: [key], message: `${key} is required when STORAGE_DRIVER=s3` });
     }
-    if (env.S3_ENDPOINT && !/^https:\/\/\S+$/.test(env.S3_ENDPOINT)) {
-      ctx.addIssue({ code: "custom", path: ["S3_ENDPOINT"], message: "production requires an https:// S3_ENDPOINT" });
+    // Presigned links are signed for S3_PUBLIC_ENDPOINT and reach browsers through nginx, so the API may talk to
+    // the object store over plaintext only on the private container network (same trust level as PostgreSQL/Redis).
+    if (env.S3_PUBLIC_ENDPOINT && !/^https:\/\/[^\s/]+$/.test(env.S3_PUBLIC_ENDPOINT)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["S3_PUBLIC_ENDPOINT"],
+        message: "S3_PUBLIC_ENDPOINT must be an exact https:// origin (presigned links are served to browsers through it)",
+      });
+    }
+    if (env.S3_ENDPOINT && !/^https:\/\/\S+$/.test(env.S3_ENDPOINT) && !env.S3_PUBLIC_ENDPOINT) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["S3_ENDPOINT"],
+        message:
+          "production requires an https:// S3_ENDPOINT, or a private-network http:// endpoint together with S3_PUBLIC_ENDPOINT=https://…",
+      });
     }
   }
   if (env.SPOTPLAYER_PROVIDER !== "panel") {

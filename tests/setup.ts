@@ -4,5 +4,6 @@ import { afterEach } from "vitest";
 
 afterEach(() => {
   cleanup();
-  window.localStorage.clear();
+  // node-environment suites (tests/*.test.ts) have no DOM to reset
+  if (typeof window !== "undefined") window.localStorage.clear();
 });

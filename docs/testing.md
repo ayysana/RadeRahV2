@@ -226,4 +226,23 @@ with all eight jobs (`lockfile`, `static`, `build`, `api-tests`, `e2e`, `web-tes
 time once the branch is on GitHub.
 CSS check: 790 preview rules preserved, 66 utility classes added.
 
+## Phase 10 — deployment preparation
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| `load_env_file` (scripts/lib.sh): inline comments, quotes, escapes and `export` read like docker compose; `$(touch …)`, `${HOME}` and `` `id` `` are **data** (nothing executed, marker never created); `$` refused with a hint; malformed lines / unterminated quotes stop with `file:line: KEY`; world-readable secret file → warning | `tests/ops-scripts.test.ts` (3) | vitest (spawns bash) |
+| Presigned links: signed for the configured endpoint (path-style bucket, credential scope, expiry) · exactly the public endpoint host when `S3_PUBLIC_ENDPOINT` is set (the private address never appears in the link) · in-memory driver has no links | `apps/api/src/storage/storage.service.test.ts` (3) | unit (presigning is local — no network) |
+| Production storage rules: private `http://` endpoint accepted only together with an exact `https://` public endpoint; `http://` public endpoint or one with a path refused; the old rule still holds without a public endpoint | `apps/api/src/config/env.test.ts` (+2 cases) | unit |
+
+Verification with real binaries (no docker needed here — the images were pulled from the registry and run directly):
+
+| What | Result |
+| --- | --- |
+| nginx **1.30.9** (`nginx -t`) on `infra/nginx/nginx.conf` + each rendered template (`templates-tls` with a self-signed certificate for both names, `templates-http`), with compose upstream names mapped to loopback and unprivileged ports | **`syntax is ok`, `test is successful`** for both |
+| nginx **1.30.9** running the TLS template + Garage **2.6.0** (`/tmp/garage-image/garage`, fresh single-node) + `scripts/storage-smoke.mjs` with `S3_ENDPOINT=http://127.0.0.1:3900` and `S3_PUBLIC_ENDPOINT=https://localhost:8443` (certificate trusted through `NODE_EXTRA_CA_CERTS`) | `put` ok · `get` byte-identical · **`signed link via S3_PUBLIC_ENDPOINT` → `HTTP 200, attachment`** (an object written on the private endpoint fetched back through the TLS proxy by a link signed for the public host — `Host` preserved) · `delete` ok · bucket check ok |
+| Routing checks on the running nginx | SPA block `200`, plain HTTP `301 → https`, unsigned request on the object-storage host → Garage's `403` (proxied, never the SPA) |
+| Shell scripts (`deploy.sh`, `backup.sh`, `restore.sh`, `rollback.sh`, `smoke.sh`, `lib.sh`) | `bash -n` clean; reviewed line by line; **not executed against a real host** (no docker here) — first run happens at deployment |
+
+Totals after Phase 10: API **167 tests / 21 suites**, web **23 tests / 6 suites**, E2E **10 journeys**, all passing.
+
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

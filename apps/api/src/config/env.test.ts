@@ -100,6 +100,19 @@ describe("environment validation", () => {
     expect(() => validateEnv(hardened({ S3_ENDPOINT: "http://garage:3900" }))).toThrow(
       /https:\/\/ S3_ENDPOINT/,
     );
+    // plaintext to the object store is accepted only on the private network, with an https public endpoint
+    // that presigned download links are signed for (served to browsers through nginx)
+    const privateNetwork = validateEnv(
+      hardened({ S3_ENDPOINT: "http://garage:3900", S3_PUBLIC_ENDPOINT: "https://files.example.test" }),
+    );
+    expect(privateNetwork.S3_ENDPOINT).toBe("http://garage:3900");
+    expect(privateNetwork.S3_PUBLIC_ENDPOINT).toBe("https://files.example.test");
+    expect(() =>
+      validateEnv(hardened({ S3_ENDPOINT: "http://garage:3900", S3_PUBLIC_ENDPOINT: "http://files.example.test" })),
+    ).toThrow(/S3_PUBLIC_ENDPOINT must be an exact https:\/\/ origin/);
+    expect(() =>
+      validateEnv(hardened({ S3_ENDPOINT: "https://garage:3900", S3_PUBLIC_ENDPOINT: "https://files.example.test/" })),
+    ).toThrow(/S3_PUBLIC_ENDPOINT must be an exact https:\/\/ origin/);
     expect(validateEnv({ ...base }).STORAGE_DRIVER).toBe("memory"); // development default
   });
 

@@ -19,6 +19,8 @@ export class StorageService implements OnModuleDestroy {
   readonly driver: "memory" | "s3";
   readonly bucket: string;
   private readonly client?: S3Client;
+  /** signs download links for the public endpoint when one is configured (nginx → object store); presigning is local, this client never connects */
+  private readonly presignClient?: S3Client;
   private readonly memory = new Map<string, StoredObject>();
   private readonly logger = new Logger(StorageService.name);
 
@@ -27,14 +29,19 @@ export class StorageService implements OnModuleDestroy {
     this.driver = env.STORAGE_DRIVER;
     this.bucket = env.S3_BUCKET;
     if (this.driver === "s3") {
-      this.client = new S3Client({
-        endpoint: env.S3_ENDPOINT || undefined,
+      const options = {
         region: env.S3_REGION,
         forcePathStyle: env.S3_FORCE_PATH_STYLE,
         credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
         requestChecksumCalculation: "WHEN_REQUIRED",
         responseChecksumValidation: "WHEN_REQUIRED",
-      });
+      } as const;
+      this.client = new S3Client({ endpoint: env.S3_ENDPOINT || undefined, ...options });
+      // a link signed for host A is rejected by the object store when requested with host B (SigV4 covers Host),
+      // so the signing client must carry exactly the host the browser will call
+      this.presignClient = env.S3_PUBLIC_ENDPOINT
+        ? new S3Client({ endpoint: env.S3_PUBLIC_ENDPOINT, ...options })
+        : this.client;
     }
   }
 
@@ -72,13 +79,13 @@ export class StorageService implements OnModuleDestroy {
 
   /** short-lived signed download link (s3 only; the memory driver streams instead) */
   async downloadUrl(key: string, fileName: string, expiresSec: number): Promise<string | null> {
-    if (!this.client) return null;
+    if (!this.presignClient) return null;
     const cmd = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     });
-    return getSignedUrl(this.client, cmd, { expiresIn: expiresSec });
+    return getSignedUrl(this.presignClient, cmd, { expiresIn: expiresSec });
   }
 
   async check(): Promise<{ ok: boolean; latencyMs?: number; error?: string }> {

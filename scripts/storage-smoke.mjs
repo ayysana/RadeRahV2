@@ -7,10 +7,15 @@
  *   S3_ENDPOINT=http://127.0.0.1:3900 S3_BUCKET=raderah S3_ACCESS_KEY_ID=… S3_SECRET_ACCESS_KEY=… \
  *   node --env-file=<env file> scripts/storage-smoke.mjs
  *
+ * With S3_PUBLIC_ENDPOINT (https://files.<domain>) the signed link is signed for that host and fetched
+ * through it — after a deployment this proves the whole download path (nginx → object store) works.
+ *
  * The API's environment schema is validated on import, so run it with a complete env file
  * (DATABASE_URL, the three keys/secrets); S3_REGION and S3_FORCE_PATH_STYLE are optional.
  *
- * Exit code 0 = every step succeeded. No secret is printed.
+ * Exit code 0 = every step succeeded; 3 = the object store is healthy on the private network but the public
+ * endpoint was unreachable from this host (hairpin/DNS from inside the server; verify in a browser); 1 = failed.
+ * No secret is printed.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -26,6 +31,7 @@ const { StorageService } = await import(dist);
 const env = {
   STORAGE_DRIVER: "s3",
   S3_ENDPOINT: process.env.S3_ENDPOINT ?? "",
+  S3_PUBLIC_ENDPOINT: process.env.S3_PUBLIC_ENDPOINT ?? "",
   S3_REGION: process.env.S3_REGION ?? "raderah",
   S3_BUCKET: process.env.S3_BUCKET ?? "",
   S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "",
@@ -43,6 +49,8 @@ if (missing.length) {
 const storage = new StorageService({ env });
 const step = (name) => process.stdout.write(`${name.padEnd(28)} `);
 let failed = false;
+/** set when only the public endpoint (S3_PUBLIC_ENDPOINT) could not be reached from this host → exit 3 */
+let publicUnreachable = null;
 const ok = (detail = "") => console.log(`ok${detail ? `  ${detail}` : ""}`);
 const bad = (e) => {
   failed = true;
@@ -69,14 +77,25 @@ try {
   if (none === null) ok();
   else throw new Error("expected null");
 
-  step("signed download link");
+  step(`signed link via ${process.env.S3_PUBLIC_ENDPOINT ? "S3_PUBLIC_ENDPOINT" : "S3_ENDPOINT"}`);
   const url = await storage.downloadUrl(key, "test.pdf", 60);
-  const res = await fetch(url);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  const disposition = res.headers.get("content-disposition") ?? "";
-  if (res.status === 200 && bytes.equals(body) && /attachment/.test(disposition))
-    ok(`HTTP ${res.status}, ${disposition.split(";")[0]}`);
-  else throw new Error(`HTTP ${res.status} (${bytes.length} bytes, ${disposition})`);
+  let res;
+  try {
+    res = await fetch(url);
+  } catch (e) {
+    // the private path is fine, but the public endpoint is not reachable from here: DNS, the hairpin route
+    // from inside the host back to its own published port, or the certificate — a browser must confirm
+    if (!process.env.S3_PUBLIC_ENDPOINT) throw e;
+    publicUnreachable = (e && e.cause?.code) || e.code || e.message;
+    res = null;
+  }
+  if (res) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const disposition = res.headers.get("content-disposition") ?? "";
+    if (res.status === 200 && bytes.equals(body) && /attachment/.test(disposition))
+      ok(`HTTP ${res.status}, ${disposition.split(";")[0]}`);
+    else throw new Error(`HTTP ${res.status} (${bytes.length} bytes, ${disposition})`);
+  } else console.log(`UNREACHABLE — ${publicUnreachable} (verify a download in the browser)`);
 
   step("delete");
   await storage.delete(key);
@@ -92,5 +111,10 @@ try {
 } finally {
   storage.onModuleDestroy();
 }
-console.log(failed ? "storage smoke: FAILED" : "storage smoke: all steps passed");
-process.exit(failed ? 1 : 0);
+if (failed) console.log("storage smoke: FAILED");
+else if (publicUnreachable)
+  console.log(
+    "storage smoke: private path passed; public download endpoint unreachable from here (verify in a browser)",
+  );
+else console.log("storage smoke: all steps passed");
+process.exit(failed ? 1 : publicUnreachable ? 3 : 0);

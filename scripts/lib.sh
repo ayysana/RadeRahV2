@@ -18,6 +18,10 @@ cd "$ROOT_DIR"
 
 compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
 
+# Reads an env file the way docker compose does (`--env-file`): KEY=value lines, comments, inline
+# comments after unquoted values, matching quotes stripped. Values are NEVER evaluated: no variable
+# expansion, no command substitution (a `$` outside single quotes is refused with a hint), so a
+# secret can never become shell code. Keys are exported for the rest of the script and for compose.
 load_env_file() {
   local f="$1"
   [ -f "$f" ] || die "environment file not found: $f"
@@ -28,8 +32,35 @@ load_env_file() {
     *) warn "$f is readable by group/others (mode $perm); run: chmod 600 $f" ;;
   esac
   set -a
-  # shellcheck disable=SC1090
-  . "$f"
+  local n=0 line key raw value rest quoted
+  local re_single="^'([^']*)'(.*)"\$ # … then an unquoted $ ends each pattern (a quoted \\$ would match a literal dollar)
+  local re_double='^"(([^\"\\]|\\.)*)"(.*)'\$
+  local re_bare='^([^[:space:]]*)([[:space:]]+#.*)?'\$
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ ^[[:space:]]*export[[:space:]]+ ]] && line="${line#*export}"
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || die "$f:$n: expected KEY=value"
+    key="${BASH_REMATCH[1]}"
+    raw="${BASH_REMATCH[2]}"
+    if [[ "$raw" =~ $re_single ]]; then                      # single quotes: everything literal
+      value="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    elif [[ "$raw" =~ $re_double ]]; then                    # double quotes: \" \\ \n escapes
+      quoted="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[3]}"
+      value="${quoted//'\"'/\"}"
+      [[ "$value" == *'\$'* ]] && die "$f:$n: $key: \\\$ in a double-quoted value is not supported — use single quotes"
+      [[ "$value" == *'$'* ]] && die "$f:$n: $key: variable references are not supported — write the literal value in single quotes"
+      printf -v value '%b' "$value"
+    else                                                     # unquoted: a space + # starts an inline comment
+      [[ "$raw" == [\"\']* ]] && die "$f:$n: $key: unterminated quote"
+      [[ "$raw" == *'$'* ]] && die "$f:$n: $key: variable references are not supported — write the literal value in single quotes"
+      [[ "$raw" =~ $re_bare ]] || die "$f:$n: $key: unquoted values cannot contain spaces — quote them"
+      value="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]:-}"
+    fi
+    [[ "${rest:-}" =~ ^[[:space:]]*(#.*)?$ ]] || die "$f:$n: $key: unexpected text after the value: $rest"
+    export "$key=$value"
+  done < "$f"
   set +a
 }
 
@@ -45,8 +76,9 @@ require_vars() {
 # Refuses obvious template placeholders in a production environment file.
 refuse_placeholders() {
   local bad
-  bad=$(grep -nE '(change-me|replace-with|CHANGEME|^DATABASE_URL=postgres(ql)?://[^:]+:[^@]*@postgres:5432/raderah$)' "$ENV_FILE" | grep -vE '^[0-9]+:#' | grep -E 'change-me|replace-with|CHANGEME' || true)
-  [ -z "$bad" ] || die "template placeholders still present in $ENV_FILE:\n$bad"
+  bad=$(grep -nE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=[^#]*(change-me|replace-with|CHANGEME)' "$ENV_FILE" || true)
+  [ -z "$bad" ] || die "template placeholders still present in $ENV_FILE — replace every change-me value with a real secret:
+$bad"
 }
 
 wait_http() { # url expected_code attempts delay

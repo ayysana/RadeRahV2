@@ -43,7 +43,8 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `SPOTPLAYER_TIMEOUT_MS` | – | `10000` | Outbound SpotPlayer call timeout (1000–60000). |
 | `SPOTX_MAX_PER_IP_PER_MINUTE` | – | `30` | Rate limit of the web-player cookie-sync route (`/api/v1/spotx`), per IP. |
 | `STORAGE_DRIVER` | – | `memory` | `memory` (development/tests; objects live in the API process) \| `s3`. Production: `s3` only. |
-| `S3_ENDPOINT` | – | *(empty)* | S3-compatible service endpoint (AWS default when empty). `https://` in production. |
+| `S3_ENDPOINT` | – | *(empty)* | S3-compatible service endpoint the API talks to (AWS default when empty). Production: `https://`, or a private-network `http://` endpoint (the compose service) **together with** `S3_PUBLIC_ENDPOINT`. |
+| `S3_PUBLIC_ENDPOINT` | – | *(empty)* | Exact `https://` origin presigned download links are signed for — the host browsers call (nginx `files.<domain>` → object store). Empty: links are signed for `S3_ENDPOINT` (development, same host). |
 | `S3_REGION` | – | `raderah` | Signing region — must equal the service's region (Garage `s3_region`). |
 | `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | ✔ (secret) | *(empty)* | Bucket and credentials; required in production. |
 | `S3_FORCE_PATH_STYLE` | – | `true` | Path-style addressing (Garage and most S3-compatible services). |
@@ -69,5 +70,15 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `GARAGE_ADMIN_TOKEN` | ✔ | `openssl rand -base64 32` — Garage admin API/GUI token. |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | ✔ / ✔ | Storage credentials (Garage default key or your provider's). |
 | `S3_BUCKET` | – | Private bucket name. |
-| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | – | Internal S3 endpoint (API) and the endpoint browsers use for presigned URLs (nginx `files.<domain>` → garage:3900). |
-| `GIT_SHA` | – | Image label set by the deploy script. |
+| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | – | Private S3 endpoint the API uses (`http://garage:3900`) and the public `https://files.<domain>` browsers use for presigned downloads (nginx `files.<domain>` → garage:3900; needs a DNS A record and the certificate to include the name). Both are API variables too (table above). |
+| `GIT_SHA` | – | Deployed revision: web image label and the API's `APP_VERSION` (set by the deploy script from `git rev-parse`). |
+
+## How the scripts read `.env.prod` (never `source`)
+
+`scripts/lib.sh → load_env_file` parses the file as data the way `docker compose --env-file` does, and never
+executes it: `KEY=value` lines, `#` comments, inline comments after **unquoted** values (`A=true  # note`),
+matching single or double quotes (double quotes process `\"` `\\` `\n`), an optional `export` prefix.
+Values are exported with `export "$key=$value"` — no expansion, no command substitution, ever.
+`$` outside single quotes is **refused** with a message (write such a secret in single quotes); `${VAR}`
+interpolation is not supported — repeat the literal value. Malformed lines, unterminated quotes and text after
+a closing quote stop the deploy with the line number. Regression tests: `tests/ops-scripts.test.ts`.

@@ -29,6 +29,15 @@ openssl rand -hex 16       # S3_ACCESS_KEY_ID, openssl rand -hex 32 → S3_SECRE
 
 Full list: `docs/environment-variables.md`. The API validates the same variables at boot (`config/env.ts`).
 
+The scripts read `.env.prod` as **data** (never `source` it): `KEY=value`, `#` comments, inline comments after
+unquoted values, matching quotes; `$` outside single quotes is refused (write such a secret in single quotes).
+
+DNS: `raderah.ir` **and** `files.raderah.ir` → A records on this host. `S3_PUBLIC_ENDPOINT=https://files.<domain>`
+is what presigned download links are signed for; nginx proxies that host to the object store
+(`infra/nginx/templates-tls/default.conf.template`, `Host` preserved). The API reaches Garage on the private
+compose network (`S3_ENDPOINT=http://garage:3900`) — accepted in production only together with an `https://`
+public endpoint. The certificate must include both names (the `certbot` service requests both).
+
 ## 3. TLS certificate (Let's Encrypt, HTTP-01 webroot)
 
 ```bash
@@ -37,25 +46,38 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --pro
 # → /etc/letsencrypt inside ./certbot/conf ; then set RR_TLS_ENABLED=true and redeploy
 ./scripts/deploy.sh
 ```
-Renewal: rerun the `certbot` service monthly (cron) and `docker compose … exec web nginx -s reload`.
+The certificate covers `RR_SERVER_NAME` **and** `files.RR_SERVER_NAME` (both `-d` names in the compose file), so
+the `files.` DNS record must exist before issuing. Renewal: rerun the `certbot` service monthly (cron) and
+`docker compose … exec web nginx -s reload`.
 
 ## 4. Deploy / rollback
 
 ```bash
-./scripts/deploy.sh              # validate env → compose config → backup → build → migrate → up → health → smoke
+./scripts/deploy.sh              # validate env → compose config → backup → build → migrate → up → health → HTTP smoke → storage smoke
 ./scripts/rollback.sh            # previous images (raderah-api:rollback / raderah-web:rollback)
 ./scripts/smoke.sh               # readiness, SPA, error envelope, HSTS/CSP, TLS validity
 ```
+
+`deploy.sh` in order: validates the env file (required keys, no `change-me` placeholders, no wildcard CORS, HTTPS
+mandatory), renders `docker compose config`, backs up the database (refuses to continue if that fails), tags the
+current images as `:rollback`, builds, runs `prisma migrate deploy`, starts `api`/`web`, waits for
+`/api/v1/health/ready` and `/healthz`, runs `smoke.sh`, then the **storage smoke inside the api container**:
+put → get → presigned download through `S3_PUBLIC_ENDPOINT` → delete → bucket check. It ends with exit code 3
+(and `deploy.sh` only warns) when the public endpoint is unreachable *from inside the host itself* — a DNS or
+hairpin-NAT limitation of some networks — in which case download one file in a browser to confirm.
 
 `deploy.sh` never removes volumes and never drops data; `restore.sh` restores into a new database unless
 `--in-place` is confirmed interactively. Zero-downtime for a single host is approximated by compose
 `stop_grace_period` and readiness gating (`web` only starts after `api` is healthy`).
 
-Object storage can be checked against the real S3 endpoint at any time (no secrets are printed):
+Object storage can be checked at any time (no secrets are printed):
 
 ```bash
-docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm migrate \
-  node ../../scripts/storage-smoke.mjs   # put → get → signed link → delete → bucket check
+# private path + presigned download through the public endpoint (both networks; what deploy.sh runs)
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec -T api node /app/scripts/storage-smoke.mjs
+# private path only (migration image, no egress): pass S3_PUBLIC_ENDPOINT= (empty) so the link is signed for S3_ENDPOINT
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm -e S3_PUBLIC_ENDPOINT= migrate \
+  node ../../scripts/storage-smoke.mjs
 ```
 
 Container hardening (Phase 8): `api` and `web` run with every capability dropped; nginx keeps only
@@ -91,3 +113,7 @@ panel. Locally: `npm run admin:invite -w @raderah/api -- --email …`. Never pas
 | Cookies not stored | `RR_TLS_ENABLED` must be true (production cookies are `Secure`, `__Host-` prefixed) and `COOKIE_DOMAIN` must be **empty** (the API refuses to boot otherwise). Never serve the API from another host than the SPA. |
 | Wrong client IPs in audit / shared 429s | Only when a CDN or load balancer sits in front of nginx: add `set_real_ip_from <CDN ranges>; real_ip_header X-Forwarded-For;` to `infra/nginx/snippets/locations.conf` (or a trusted-proxy conf) and raise `TRUST_PROXY` to the number of hops — the bundled setup trusts exactly one hop (nginx). |
 | 429 from nginx on login | `api_auth` limit (60/min per IP) — clients behind a large NAT may need a higher zone rate. |
+| File downloads fail (`403 SignatureDoesNotMatch`, `404`, cert warning on `files.<domain>`) | The presigned link is valid only for `S3_PUBLIC_ENDPOINT`'s host: check the `files.` DNS A record, that the certificate includes that name (renew), and that the request reaches this host (no CDN rewriting `Host`). `GET https://files.<domain>/` must answer Garage's `403 AccessDenied` XML, never the SPA. |
+| `deploy.sh: … variable references are not supported` | `.env.prod` contains `$` in a value — write the literal value in single quotes (`PASSWORD='a$b'`); the scripts never evaluate the file. |
+| `deploy.sh` warns "object storage answers on the private network, but … was not reachable from inside the host" | Storage smoke exit 3: hairpin NAT/DNS from the host to its own public name. Verify a download in a browser; nothing to fix if it works. |
+| `nginx -t` / `web` fails after a template change | Templates are rendered from `infra/nginx/templates-*/`; `RR_*` are the only substituted variables. The CI `docker` job runs `nginx -t` on the production TLS template with a self-signed certificate. |

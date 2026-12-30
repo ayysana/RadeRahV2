@@ -17,7 +17,7 @@ require_vars POSTGRES_USER POSTGRES_DB
 if [ "$IN_PLACE" = "--in-place" ]; then
   log "stopping application"
   compose stop api web
-  printf 'This will DROP and recreate database "%s". Type the database name to continue: ' "$POSTGRES_DB"
+  printf 'This will overwrite database "%s" with the dump (every existing table in it is dropped first; the application is stopped). Type the database name to continue: ' "$POSTGRES_DB"
   read -r answer
   [ "$answer" = "$POSTGRES_DB" ] || die "confirmation mismatch — nothing was changed"
   compose exec -T postgres pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl < "$DUMP"
