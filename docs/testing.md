@@ -256,4 +256,26 @@ genuine problems of the workflow, not of the application:
 | `api-tests`: "bind source path does not exist: …/infra/garage/garage.toml" (in "Initialize containers") | GitHub Actions starts `services:` before the job's steps — before the checkout — so a service container can never bind-mount a repository file; the path matched a real tracked file | `996d50a`: Garage started by a step after the checkout with the new throwaway `infra/garage/garage.ci.toml` (secrets via environment), waiting for `/garage status`, plus a storage-smoke step | Real Garage 2.6.0 with this file and the CI environment: HEALTHY node, default key + bucket created, the smoke passes (put → get → presigned link → delete → bucket check) |
 | `docker`: `curl: (35) SSL_ERROR_SYSCALL in connection to 127.0.0.1:8443` (TLS step) | The check published on a fixed port; on the shared runner image a foreign process listens on `127.0.0.1:8443`, so loopback connections never reached the container; the retry loop hid everything but the last curl message | `b8cb6e3`: `scripts/ci/web-image-checks.sh` — fresh free port bound to `127.0.0.1` per check, certificate trusted through `--cacert` (never `-k`), both names, HSTS, redirects, files. proxy; container state, logs and host listeners printed on any failure | Real nginx 1.30.9 on both templates: `tls_assertions` and `http_assertions` pass on fresh free ports; a foreign plain-HTTP listener makes them fail loudly |
 
+### The repository-wide failure (December 30) — what it actually was
+
+Every run on every branch (pushes to `main`, Dependabot PRs `#4`–`#8`) failed the same two steps
+while six other jobs stayed green. Not the action pins (all v7 SHAs valid — adopted anyway in
+`df523f3`), not Compose (both files validate on v2.29.7–v2.39.4), not openssl (the script's
+certificate command succeeds on OpenSSL 3.0.2, 3.0.13 and 3.5.10 — all three verified with the
+actual Ubuntu binaries).
+
+| Root cause | Fingerprint on the runner | Fix |
+| --- | --- | --- |
+| `--health-cmd "/garage status"` is executed through `/bin/sh`; the Garage image contains **no shell at all** — the check could never run, so the container was "unhealthy" after 5 s + 30 × 2 s = exactly the observed **67 s**, always | `api-tests` → "Start Garage …" fails at a constant ~67 s; everything behind it skipped | `29f8bda`: readiness polled with `docker exec garage /garage status` (exec form — no shell involved, env inherited); a dead container fails fast; `::error` + state + logs on failure |
+| `read -r code location < <(curl … -w '…')`: curl's `-w` output has **no trailing newline**, `read` returns 1 at EOF, and under `set -euo pipefail` the script **exits 1 with no message** — after every real assertion had already passed (~1 s on a warm runner) | `docker` → "Web image — production TLS template" fails in 1–2 s; the only annotation is the generic "Process completed with exit code 1"; reproduced locally with the real nginx binary | `c84a2df`: command substitution instead of `read`; openssl stderr kept + output files verified; `nginx -t` output always printed; `die()` emits `::error`; cert dir 755; back-to-back `free_port` can't collide |
+| react and react-dom bumped **separately** (PRs `#5`/`#8`): the types pair is a peer dependency, so each PR's `npm ci` fails with **ERESOLVE** (reproduced in both PRs' worktrees) | those two PRs fail `npm ci` in 5 jobs each; "Build API runtime image" fails the same way inside the build | `40b1bf6`: all four move in lockstep (react / react-dom 19.3.1, `@types/react` 19.3.4, `@types/react-dom` 19.3.0) |
+
+Verified locally on the real binaries (PostgreSQL 17 + Redis 7 + Garage 2.6.0 + nginx 1.30.9,
+no Docker here): clean `npm ci` with zero lockfile drift · 23/23 web tests · `typecheck:all` · lint ·
+`format:check` · production build · **167/167 API tests** · migration drift "No difference detected" ·
+storage smoke against real Garage · development seed idempotent (exactly one student) · production
+seed creates **0 accounts** · **10/10 E2E journeys on React 19** · web-image-checks `http` + `tls`
+(three consecutive runs) · compose dev+prod. The audit job is unchanged (`continue-on-error`,
+as before).
+
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

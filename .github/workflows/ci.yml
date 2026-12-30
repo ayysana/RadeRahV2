@@ -164,10 +164,15 @@ jobs:
       # container can never bind-mount a repository file (the first run failed with "bind source path does not
       # exist: …/infra/garage/garage.toml"). Garage is started here, after the checkout, with the CI-only
       # configuration and the same throwaway credentials this job's S3_* variables carry.
-      - name: Start Garage (S3) with the CI configuration and wait for its health check
+      - name: Start Garage (S3) with the CI configuration and wait until it answers
         run: |
           set -euo pipefail
           docker rm -f garage > /dev/null 2>&1 || true
+          # The Garage image is a single static binary with NO shell at all (no /bin, Entrypoint
+          # undefined) — a --health-cmd is executed through /bin/sh and can therefore never run:
+          # after the start period plus 30 failed retries the container was always "unhealthy"
+          # (that is exactly the 67 s this step failed after on every run). Readiness is polled
+          # with `docker exec` instead, which runs the binary directly and inherits the env.
           docker run -d --name garage \
             -v "$PWD/infra/garage/garage.ci.toml:/etc/garage.toml:ro" \
             -p 127.0.0.1:9000:3900 -p 127.0.0.1:9001:3903 \
@@ -177,23 +182,22 @@ jobs:
             -e GARAGE_DEFAULT_SECRET_KEY=ci-only-secret-key-for-garage-tests \
             -e GARAGE_DEFAULT_BUCKET=raderah-ci \
             dxflrs/garage:v2.6.0 /garage server --single-node --default-bucket
-          status=unhealthy
+          status=unknown
           for i in $(seq 1 90); do
-            if docker exec garage /garage status > /dev/null 2>&1; then
-              status=healthy
-              break
-            fi
+            if docker exec garage /garage status > /dev/null 2>&1; then status=healthy; break; fi
+            state=$(docker inspect -f '{{.State.Status}}' garage 2> /dev/null || echo missing)
+            [ "$state" = running ] || { status="container $state"; break; } # died → fail fast
             sleep 1
           done
-          echo "Garage health: $status after ${i}s"
+          echo "Garage status: $status after ${i}s"
           if [ "$status" != healthy ]; then
+            echo "::error::Garage did not become ready: $status"
             echo "::group::Garage container state"
             docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} oom={{.State.OOMKilled}}' garage || true
             echo "::endgroup::"
             echo "::group::Garage logs"
             docker logs garage 2>&1 | tail -60 || true
             echo "::endgroup::"
-            docker exec garage /garage status || true
             exit 1
           fi
       - name: Migrate an empty test database
