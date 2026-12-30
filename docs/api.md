@@ -90,7 +90,7 @@ Roles and permissions: `packages/shared` (`ROLE_PERMISSIONS`, `hasPermission`, `
 | `DELETE` | `/me/enrollments/:courseId` | – | `{ cancelled }`. A `PAYMENT`-source enrolment cannot be cancelled here (`409`). |
 | `GET` | `/me/enrollments` | – | `EnrollmentDto[]` (any session kind) with nested `items: CourseItemProgressDto[]`. |
 | `GET` | `/me/overview` | – | `OverviewDto { enrollments, completed, avgProgress, reviews, pendingReviews, recent[] }`. |
-| `PUT` | `/me/items/:itemId/progress` | `{ positionSec }` (0…72 000) | `{ itemId, positionSec, maxPosition, completed }`. Must be enrolled in the item's course (`403`). **The server decides completion**: position is clamped to `durationSec + 15`, an item completes only when the reported position is credible (`≤ durationSec + 60`) **and** `≥ 90 %` of the duration; `completedAt` is permanent. An enrolment becomes `COMPLETED` when every published item is completed. |
+| `PUT` | `/me/items/:itemId/progress` | `{ positionSec }` (0…72 000) | `{ progressPct, completed, itemCompleted }`. Must be enrolled in the item's course (`403`). **The server decides completion** (see Phase 3 below for the presence rule): position is clamped to `durationSec + 15`, an item completes only when the reported position is credible (`≤ durationSec + 60`) **and** `≥ 90 %` of the duration; `completedAt` is permanent. An enrolment becomes `COMPLETED` when every published item is completed. |
 | `POST` | `/courses/:id/reviews` | `{ rating: 1…5, comment: 5…1000 }` | `ReviewDto`. Only enrolled students; one review per student and course (re-submitting edits it); every submission is `PENDING` until moderated; `429` above 10 submissions/hour. |
 | `GET` | `/me/reviews` | – | `ReviewDto[]` of the caller (any session kind) with `courseTitle`, `status`, `rejectReason`. |
 | `DELETE` | `/me/reviews/:courseId` | – | `{ deleted }` — deletes the caller's review **for that course**. |
@@ -124,8 +124,37 @@ Update schemas never apply defaults: omitting `sortOrder` in a `PATCH` keeps the
 
 `EnrollmentDto = { id, courseId, course: CourseDto, status, source: MANUAL|ROOMIT|PAYMENT, progressPct, enrolledAt, completedAt, lastActivityAt, items }`; `ReviewDto = { id, courseId, courseTitle?, userName, rating, comment, status, rejectReason, createdAt }`.
 
+## Phase 3 — SpotPlayer: hosted video, licences, lessons
+
+SpotPlayer integration follows the official API (https://spotplayer.ir/help/api): licences are created
+with `POST {SPOTPLAYER_PANEL_URL}/license/edit/` (headers `$API`, `$LEVEL: -1`), edited on
+`/license/edit/$LID`, and the web player (`app-api.js`) refreshes its session cookie through a route on
+**our** origin that forwards the `X` cookie to `https://app.spotplayer.ir/` with a HEAD request.
+`SPOTPLAYER_PROVIDER=mock` (development/tests) never contacts SpotPlayer and issues clearly fake licences;
+production refuses it.
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/spotx` | public (rate limited per IP) | Cookie sync for the web player. Reads cookie `raderah_sp` (hex); a still-valid cookie (expiry embedded at chars 24–36) without `?f` → `204` without calling SpotPlayer; otherwise forwards `X` to app.spotplayer.ir and sets the fresh `raderah_sp` (`Secure` in production, `SameSite=Lax`, **not** HttpOnly — the player script must read it). Malformed value → `400` + cleared cookie; SpotPlayer unreachable or mock provider → `503 SERVICE_UNAVAILABLE` (never a fake cookie). |
+| `GET` | `/me/courses/:courseId/lessons` | student, enrolled & active | `LessonsDto { course, enrollment: { id, status, progressPct }, licence: { status, key, courseIds } \| null, items[] }`. Opening the page retries a `PENDING`/`FAILED` licence (2 min back-off). The licence **key** is included only while `ACTIVE`; the page is closed (`403`) when the enrolment is cancelled. |
+| `PUT` | `/me/items/:itemId/progress` | enrolled | Progress is a **presence heartbeat**: the server credits at most the time since the previous report (gap capped at 60 s, plus a one-off 15 s grace) — a page that stays open and keeps reporting earns time, a long pause earns nothing, and a "watched to the end" claim posted at once is capped. Timed items complete at 90 %; items without a duration (file/quiz/external link) complete on the first report. |
+| `GET` | `/admin/spot-licences?page&pageSize&status&userId&courseId&q` | `licenses.manage` | `SpotLicenceDto[]` + `meta` — never contains the key. |
+| `POST` | `/admin/spot-licences/:id/revoke` | `licenses.manage` | `{ reason? }` → blocks every device at SpotPlayer (`device: {p0…p6: 0}`) and marks `REVOKED`. If SpotPlayer rejects the edit the row **stays `ACTIVE`** with `lastError` — a revocation that did not happen is never claimed. |
+| `POST` | `/admin/spot-licences/:id/restore` | `licenses.manage` | Web-player devices allowed again (`{p6: SPOTPLAYER_WEB_DEVICES}`) → `ACTIVE`. |
+| `POST` | `/admin/spot-licences/:id/retry` | `licenses.manage` | Re-issues a `PENDING`/`FAILED` licence immediately. |
+
+Licence lifecycle is tied to enrolment: enrolling (free, manual or paid) in a course with `spotCourseIds`
+issues a licence best-effort (a SpotPlayer failure never blocks the enrolment); cancelling the enrolment,
+a staff `CANCELLED` status or a suspended account blocks it; re-activation restores it. Licence keys are
+sealed at rest (`FieldCipher`) and audited (`spot.licence_issued|failed|revoked|restored`).
+
+Content management (Phase 3 additions): `CourseDto.spotCourseIds`, `CourseItemInput.spotItemId` (VIDEO
+only, else `400`), `CourseItemDto.spotItemId / externalUrl`; `GET /content/courses/:id/items` returns the
+plain array (all items, published or not).
+
 ## Module map (filled in per phase)
 
 - Phase 0: `config`, `prisma`, `settings`, `health`, `logging`, `common`.
 - Phase 1: `crypto` (field cipher, TOTP), `ratelimit` (Redis), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, guards, MFA, invitations).
 - Phase 2: `catalog` (public catalog/search/reviews, DTO mappers, aggregates), `content` (majors/categories/courses/items management), `learning` (enrolment, progress, reviews, administration).
+- Phase 3: `spotplayer` (panel provider + mock, licence lifecycle, web-player cookie sync, licence administration).

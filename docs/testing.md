@@ -70,3 +70,22 @@ enrolment → `/admin`: overview counts from the server, users table (search/rol
 shown as "—"), courses (create draft → not in public catalog → publish → appears → delete), review queue
 (approve → appears on the public page with updated rating; reject with reason). Enrolment cancel and course
 deletion verified in both directions. Zero page errors. (Scripted with Playwright in Phase 9.)
+
+## Phase 3 — SpotPlayer, licences and lessons
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| Panel provider contract (method/path, `$API`/`$LEVEL` headers, body shape, test flag, `ex.msg` errors, unexpected responses, network failure, timeout, device edit, invalid ids) · mock provider behaviour (fake ids, recorded calls, one-shot failure) · provider selection · cookie sync (HEAD + forwarded `X`, missing cookie → null, mock never calls out) | `apps/api/src/spotplayer/spotplayer.test.ts` (10) | unit |
+| Licence issued on enrolment with SpotPlayer course/watermark/device counters, key sealed and revealed to owner only (401/403/404) · SpotPlayer failure keeps the enrolment, lazy retry back-off, staff retry, editors blocked, admin list without keys · cancel blocks at SpotPlayer (all devices 0), re-activation restores, failed remote block reported honestly · manual enrolment and staff cancel · suspension blocks licences · `/spotx` (valid cookie skip, malformed cookie, mock 503, rate limit + Retry-After) | `apps/api/src/spotplayer/spotplayer.integration.test.ts` (4) | integration |
+| Presence-based progress (gap cap 60 s + 15 s grace, claim capped, clamped, 90 %, permanent, untimed items complete on open) | `learning.integration.test.ts` | integration |
+| Production refuses the mock provider / missing key / http origin / test mode | `config/env.test.ts` | unit |
+
+Run locally in this environment: API **111 tests / 14 suites**, web **17 tests / 4 suites**, all passing
+(PostgreSQL 18.7, Redis 7.4.12). CSS check: 790 preview rules preserved, 28 utility classes added.
+
+Browser (headless Chromium, dev stack, **mock** SpotPlayer provider): staff opens the course's lesson
+editor from the admin panel, links the course to a SpotPlayer course id, attaches a video id to a lesson
+and saves; the learner page (`/#/courses/<major>/<cat>/<course>/watch`) lists lessons, reports a licence
+as `ACTIVE`, loads the real `app-api.js` from app.spotplayer.ir which calls our `/api/v1/spotx` (HEAD) →
+the mock answers `503` and the page shows an honest "پخش این درس ممکن نشد" state after a 15 s timeout.
+The real stream could **not** be exercised (no SpotPlayer account): 🟡.

@@ -47,6 +47,11 @@ export const AuditAction = {
   REVIEW_SUBMITTED: "learning.review_submitted",
   REVIEW_DELETED: "learning.review_deleted",
   REVIEW_MODERATED: "learning.review_moderated",
+  /* SpotPlayer licences — Phase 3 */
+  SPOT_LICENCE_ISSUED: "spot.licence_issued",
+  SPOT_LICENCE_FAILED: "spot.licence_failed",
+  SPOT_LICENCE_REVOKED: "spot.licence_revoked",
+  SPOT_LICENCE_RESTORED: "spot.licence_restored",
 } as const;
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
 

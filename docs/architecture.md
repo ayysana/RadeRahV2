@@ -63,13 +63,17 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | 0 | `config`, `prisma`, `settings`, `health`, `logging`, `common` (errors, envelopes, zod pipe, request id, crypto) |
 | 1 | `crypto` (deterministic field cipher, TOTP), `ratelimit` (Redis, local fallback), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, global guards, MFA, invitations) |
 | 2 | `catalog` (public catalog/search/reviews and DTO mappers), `content` (majors, categories, courses, items), `learning` (enrolment, progress, reviews, administration) |
+| 3 | `spotplayer` (panel API provider + development mock, licence lifecycle, web-player cookie sync `/spotx`, licence administration) |
 
 Frontend (Phase 2): the approved pages no longer read the catalogue from the JS bundle. `src/lib/catalog.tsx`
 (`CatalogProvider`) loads `GET /catalog` once per app load and exposes majors/courses plus tree helpers;
 `src/lib/store.tsx` derives the signed-in user from the principal and the **server's** enrolments and reviews
 (`GET /me/enrollments`, `GET /me/reviews`) and calls the API for enrol/review actions. Pages keep the approved
 markup and classes; only data sources and functional states (busy buttons, status badges, cancel link,
-progress bar, rejection reason) were added.
+progress bar, rejection reason) were added. Phase 3 adds one new page in the same visual language — the
+learner page `src/pages/Watch.tsx` (`/courses/:major/:cat/:course/watch`) — because the approved design had
+no lesson view; it loads SpotPlayer's `app-api.js` on demand (`src/lib/spotplayer.ts`) and reports progress
+with a 15 s heartbeat while the page is visible.
 
 Detailed per-module documentation: see `docs/api.md` (endpoints) and `docs/database.md` (schema).
 

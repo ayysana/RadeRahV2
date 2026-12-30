@@ -22,6 +22,11 @@ Catalog and learning (Phase 2): the approved course tree, course pages, dashboar
 users/courses/reviews tabs of the admin panel run on the real API (`/api/v1/catalog`, `/content/*`,
 enrolments, server-computed progress, moderated reviews).
 
+Video (Phase 3): courses linked to SpotPlayer (`spotCourseIds`) get one sealed licence per enrolment; learners
+watch on `/#/courses/<major>/<cat>/<course>/watch` (SpotPlayer web player + presence-based progress).
+`SPOTPLAYER_PROVIDER=mock` (default outside production) never contacts SpotPlayer; production requires
+`panel` + `SPOTPLAYER_API_KEY` and has not been verified against a live account.
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

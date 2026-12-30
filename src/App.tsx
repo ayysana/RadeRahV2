@@ -13,6 +13,7 @@ import { CompleteProfile, Login, Signup } from "./pages/Auth";
 import { StaffAccept, StaffLogin } from "./pages/StaffAuth";
 import Dashboard from "./pages/Dashboard";
 import Admin from "./pages/Admin";
+import Watch from "./pages/Watch";
 
 export default function App() {
   return (
@@ -28,6 +29,8 @@ export default function App() {
             <Route path="/courses/:majorId" element={<MajorPage />} />
             <Route path="/courses/:majorId/:catId" element={<CatPage />} />
             <Route path="/courses/:majorId/:catId/:courseId" element={<CoursePage />} />
+            {/* درس‌های یک دورهٔ ثبت‌نام‌شده (پخش‌کنندهٔ اسپات‌پلیر + پیشرفت) */}
+            <Route path="/courses/:majorId/:catId/:courseId/watch" element={<Watch />} />
             {/* دوره‌های تخصصی خودرو (حوزه‌های آینده) */}
             <Route path="/auto" element={<Auto />} />
             {/* فایل‌ها و مطالب آموزشی */}

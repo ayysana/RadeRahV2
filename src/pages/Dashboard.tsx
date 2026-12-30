@@ -248,6 +248,7 @@ export default function Dashboard() {
                             ورود به کلاس
                           </a>
                         )}
+                        <Link to={`${coursePath(c)}/watch`} className="btn-turq justify-center text-sm">درس‌ها</Link>
                         <Link to={coursePath(c)} className="btn-ghost text-sm">صفحهٔ دوره</Link>
                       </div>
                     </div>

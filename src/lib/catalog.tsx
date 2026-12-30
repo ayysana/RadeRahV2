@@ -43,6 +43,7 @@ export const toSpecialCourse = (dto: CourseDto): SpecialCourse => ({
   intro: dto.intro,
   outcomes: dto.outcomes,
   audience: dto.audience,
+  spotCourseIds: dto.spotCourseIds,
   price: dto.price,
   status: dto.status,
   ratingAvg: dto.ratingAvg,

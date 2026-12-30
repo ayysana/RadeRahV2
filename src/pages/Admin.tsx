@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import type {
-  AdminUserListItemDto, CourseDto, EnrollmentDto, ReviewDto, ReviewStatus, Role,
+  AdminUserListItemDto,
+  CourseDto,
+  CourseItemDto,
+  CourseItemKind,
+  EnrollmentDto,
+  ReviewDto,
+  ReviewStatus,
+  Role,
 } from "@raderah/shared";
 import { FILE_CATS, FILE_FORMATS, type EduFile } from "../lib/learn";
 import { ARTICLE_CATS, type Article } from "../lib/articles";
@@ -39,13 +46,15 @@ interface CourseForm {
   provider: string; certificate: string; platform: string; link: string;
   intro: string; outcomesText: string; audienceText: string;
   price: number; status: CourseDto["status"];
+  /** SpotPlayer course ids, comma separated (empty = no hosted video) */
+  spotIdsText: string;
 }
 const fromCourse = (c: CourseDto): CourseForm => ({
   id: c.id, isNew: false, title: c.title, majorId: c.majorId, catId: c.catId,
   instructor: c.instructor, instructorBio: c.instructorBio, hours: c.hours,
   provider: c.provider, certificate: c.certificate, platform: c.platform, link: c.link,
   intro: c.intro, outcomesText: c.outcomes.join("\n"), audienceText: c.audience.join("\n"),
-  price: c.price, status: c.status,
+  price: c.price, status: c.status, spotIdsText: c.spotCourseIds.join(", "),
 });
 
 export default function Admin() {
@@ -65,6 +74,7 @@ export default function Admin() {
   const [pendingCount, setPendingCount] = useState(0);
   const [enrollmentsTotal, setEnrollmentsTotal] = useState<number | null>(null);
   const [rejecting, setRejecting] = useState<ReviewDto | null>(null);
+  const [lessonsFor, setLessonsFor] = useState<CourseDto | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
   /* فرم دوره */
@@ -144,7 +154,7 @@ export default function Admin() {
       id: "", isNew: true, title: "", majorId: first?.id ?? "", catId: first?.cats[0]?.slug ?? "",
       hours: 40, instructor: "", instructorBio: "", provider: "شرکت ایپکو ایران‌خودرو",
       certificate: "دارای مدرک معتبر از ایران‌خودرو", platform: "Roomit (رومیت)",
-      link: "", intro: "", outcomesText: "", audienceText: "", price: 0, status: "DRAFT",
+      link: "", intro: "", outcomesText: "", audienceText: "", price: 0, status: "DRAFT", spotIdsText: "",
     });
   };
 
@@ -162,6 +172,7 @@ export default function Admin() {
         link: f.link.trim(), intro: f.intro.trim(),
         outcomes: lines(f.outcomesText), audience: lines(f.audienceText),
         price: f.price, status: f.status,
+        spotCourseIds: f.spotIdsText.split(/[،,]/).map((x) => x.trim()).filter(Boolean),
       };
       if (f.isNew) await api<CourseDto>("content/courses", { method: "POST", body: { ...body, id: f.id.trim().toLowerCase() } });
       else await api<CourseDto>(`content/courses/${f.id}`, { method: "PATCH", body });
@@ -395,6 +406,9 @@ export default function Admin() {
                           {c.link ? " · لینک رومیت ثبت شده" : " · بدون لینک رومیت"}
                         </p>
                       </div>
+                      <button onClick={() => setLessonsFor(c)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-turq hover:text-turq" title="درس‌ها">
+                        <IcBook className="h-4 w-4" />
+                      </button>
                       <button onClick={() => openCourse(c)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-turq hover:text-turq" title="ویرایش">
                         <IcEdit className="h-4 w-4" />
                       </button>
@@ -631,6 +645,10 @@ export default function Admin() {
               </label>
             </div>
             <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">شناسه‌های دوره در اسپات‌پلیر (با ویرگول — خالی = بدون ویدئوی میزبان‌شده)</span>
+              <input value={courseForm.spotIdsText} onChange={(e) => setCourseForm({ ...courseForm, spotIdsText: e.target.value })} className="inp" dir="ltr" placeholder="5d2ee35bcddc092a304ae5eb" />
+            </label>
+            <label className="block">
               <span className="mb-1.5 block text-xs font-bold text-slate-400">لینک ثبت‌نام رومیت (خالی = در انتظار لینک)</span>
               <input value={courseForm.link} onChange={(e) => setCourseForm({ ...courseForm, link: e.target.value })} className="inp" dir="ltr" placeholder="https://roomit.ir/…" />
             </label>
@@ -789,6 +807,14 @@ export default function Admin() {
         )}
       </Modal>
 
+      {/* مودال درس‌ها */}
+      <LessonsModal
+        key={lessonsFor?.id ?? "none"}
+        course={lessonsFor}
+        onClose={() => setLessonsFor(null)}
+        onSaved={async () => { await refreshCatalog(); await loadCourses(); }}
+      />
+
       {/* مودال رد نظر */}
       <Modal open={!!rejecting} onClose={() => setRejecting(null)} title="رد نظر">
         {rejecting && (
@@ -824,5 +850,103 @@ export default function Admin() {
         <Link to="/" className="transition hover:text-turq">بازگشت به سایت ←</Link>
       </div>
     </section>
+  );
+}
+
+/* ---------- ویرایشگر درس‌های یک دوره (فهرست کامل جایگزین می‌شود) ---------- */
+interface LessonRow {
+  id?: string; title: string; kind: CourseItemKind; durationSec: number; spotItemId: string; externalUrl: string; isPublished: boolean;
+}
+const emptyRow = (): LessonRow => ({ title: "", kind: "VIDEO", durationSec: 0, spotItemId: "", externalUrl: "", isPublished: false });
+const KIND_LABEL: Record<CourseItemKind, string> = { VIDEO: "ویدئو (اسپات‌پلیر)", SESSION: "جلسه (پیوند)", FILE: "فایل (پیوند)", QUIZ: "آزمون (پیوند)" };
+
+function LessonsModal({ course, onClose, onSaved }: { course: CourseDto | null; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { toast } = useStore();
+  const [rows, setRows] = useState<LessonRow[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!course) return;
+    setStatus("loading");
+    apiPaged<CourseItemDto>("content/courses/" + course.id + "/items", { query: { pageSize: 100 } })
+      .then((r) => {
+        const rows = r.items.map((i) => ({ id: i.id, title: i.title, kind: i.kind, durationSec: i.durationSec, spotItemId: i.spotItemId ?? "", externalUrl: i.externalUrl ?? "", isPublished: i.isPublished }));
+        setRows(rows);
+        setStatus("ready");
+      })
+      .catch((e: ApiError) => { toast(e.message, "err"); setStatus("error"); });
+  }, [course?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const patch = (idx: number, p: Partial<LessonRow>) => setRows((r) => r.map((x, i) => (i === idx ? { ...x, ...p } : x)));
+
+  const save = async () => {
+    if (!course) return;
+    if (rows.some((r) => r.title.trim().length < 2)) { toast("عنوان هر درس حداقل ۲ نویسه باشد.", "err"); return; }
+    if (rows.some((r) => r.spotItemId && r.kind !== "VIDEO")) { toast("فقط درس‌های ویدئو می‌توانند شناسهٔ اسپات‌پلیر داشته باشند.", "err"); return; }
+    if (!course.spotCourseIds.length && rows.some((r) => r.spotItemId)) { toast("اول در فرم دوره، شناسهٔ دورهٔ اسپات‌پلیر را ثبت کن.", "err"); return; }
+    setBusy(true);
+    try {
+      await api(`content/courses/${course.id}/items`, {
+        method: "PUT",
+        body: { items: rows.map((r) => ({ id: r.id, title: r.title.trim(), kind: r.kind, durationSec: r.durationSec, spotItemId: r.spotItemId.trim() || undefined, externalUrl: r.externalUrl.trim() || undefined, isPublished: r.isPublished })) },
+      });
+      await onSaved();
+      toast("درس‌های دوره ذخیره شد.");
+      onClose();
+    } catch (e) {
+      toast((e as ApiError).message || "ذخیرهٔ درس‌ها ممکن نشد.", "err");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <Modal open={!!course} onClose={onClose} title={`درس‌های ${course?.title ?? ""}`} wide>
+      {status === "loading" && <p className="text-sm text-slate-500">در حال بارگذاری…</p>}
+      {status === "error" && <p className="text-sm text-coral">بارگذاری درس‌ها ممکن نشد.</p>}
+      {status === "ready" && (
+        <div className="space-y-4">
+          <p className="rounded-xl border border-slate-800 bg-ink2/50 p-4 text-xs leading-6 text-slate-500">
+            ترتیب درس‌ها همان ترتیب این فهرست است. برای ویدئوهای اسپات‌پلیر، شناسهٔ ویدئو را در ستون «شناسهٔ اسپات‌پلیر» بگذار (دوره باید در فرم دوره به اسپات‌پلیر وصل باشد)؛ برای فایل/جلسه/آزمون یک پیوند وارد کن. درس‌های «منتشرنشده» برای زبان‌آموز دیده نمی‌شوند.
+            {!course?.spotCourseIds.length && <span className="mr-1 font-bold text-saff">این دوره هنوز به اسپات‌پلیر وصل نیست.</span>}
+          </p>
+          <div className="space-y-2">
+            {rows.map((r, idx) => (
+              <div key={idx} className="grid grid-cols-[28px_minmax(0,1fr)_120px_96px_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-slate-800 bg-ink p-2.5">
+                <span className="text-center text-xs font-black text-slate-500">{fa(idx + 1)}</span>
+                <input value={r.title} onChange={(e) => patch(idx, { title: e.target.value })} className="inp" placeholder="عنوان درس" />
+                <select value={r.kind} onChange={(e) => patch(idx, { kind: e.target.value as CourseItemKind })} className="inp cursor-pointer" aria-label="نوع درس">
+                  {(Object.keys(KIND_LABEL) as CourseItemKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                </select>
+                <input value={r.durationSec || ""} onChange={(e) => patch(idx, { durationSec: +e.target.value || 0 })} className="inp" dir="ltr" inputMode="numeric" placeholder="مدت (ثانیه)" aria-label="مدت به ثانیه" />
+                {r.kind === "VIDEO" ? (
+                  <input value={r.spotItemId} onChange={(e) => patch(idx, { spotItemId: e.target.value })} className="inp" dir="ltr" placeholder="شناسهٔ ویدئو در اسپات‌پلیر" aria-label="شناسهٔ ویدئو در اسپات‌پلیر" />
+                ) : (
+                  <input value={r.externalUrl} onChange={(e) => patch(idx, { externalUrl: e.target.value })} className="inp" dir="ltr" placeholder="https://…" aria-label="پیوند" />
+                )}
+                <div className="flex items-center gap-2">
+                  <label className="flex cursor-pointer items-center gap-1 text-[11px] font-bold text-slate-400">
+                    <input type="checkbox" checked={r.isPublished} onChange={(e) => patch(idx, { isPublished: e.target.checked })} /> منتشر
+                  </label>
+                  <button onClick={() => setRows((x) => x.filter((_, i) => i !== idx))} className="cursor-pointer rounded-lg border border-slate-700 p-1.5 text-slate-400 transition hover:border-coral hover:text-coral" title="حذف درس">
+                    <IcTrash className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {rows.length === 0 && <p className="rounded-lg bg-ink p-5 text-center text-sm text-slate-500">هنوز درسی ثبت نشده است.</p>}
+          </div>
+          <button onClick={() => setRows((r) => [...r, emptyRow()])} className="btn-ghost">
+            <IcPlus className="h-4 w-4" /> درس جدید
+          </button>
+          <div className="flex gap-2 border-t border-slate-800 pt-4">
+            <button onClick={() => void save()} disabled={busy} className="btn-saff flex-1 justify-center disabled:opacity-60">
+              {busy ? "در حال ذخیره…" : `ذخیرهٔ ${fa(rows.length)} درس`}
+            </button>
+            <button onClick={onClose} className="btn-ghost">انصراف</button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

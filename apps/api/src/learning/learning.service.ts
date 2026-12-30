@@ -1,9 +1,10 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   ApiErrorCode,
   type EnrollmentDto,
   type EnrollmentQuery,
   type EnrollmentStatusInput,
+  type LessonsDto,
   type OverviewDto,
   type PageMeta,
   type ReviewDto,
@@ -16,11 +17,16 @@ import { toItemDto, toCourseDto, toReviewDto } from "../catalog/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
+import { LicencesService } from "../spotplayer/index.js";
 import type { Course, Enrollment, EnrollmentSource, Prisma } from "../generated/prisma/client.js";
 import type { PrincipalUser, RequestInfo } from "../auth/principal.js";
 
 /** A video counts as watched at 90 % (seeking to the end is not "watching"). */
 export const COMPLETION_RATIO = 0.9;
+/** One-off grace (seconds) for clock/latency when comparing a reported position with real elapsed time. */
+export const PROGRESS_CLOCK_GRACE_SEC = 15;
+/** Only the time between two consecutive reports up to this gap counts as "present" (a long pause earns nothing). */
+export const PROGRESS_MAX_GAP_SEC = 60;
 
 /**
  * Enrollment, per-item progress, reviews and the student overview.
@@ -33,7 +39,19 @@ export class LearningService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly rateLimit: RateLimitService,
+    private readonly licences: LicencesService,
   ) {}
+
+  private readonly logger = new Logger(LearningService.name);
+
+  /** Licence bookkeeping is best effort: a SpotPlayer/DB hiccup must never undo an enrolment. */
+  private async licenceStep(what: string, enrollmentId: string, fn: () => Promise<unknown>): Promise<void> {
+    try {
+      await fn();
+    } catch (e) {
+      this.logger.error(`spotplayer licence ${what} failed for enrolment ${enrollmentId}: ${(e as Error).message}`);
+    }
+  }
 
   private log(
     action: string,
@@ -105,6 +123,9 @@ export class LearningService {
         req,
       );
     }
+    await this.licenceStep("ensure", enrollment.id, () =>
+      this.licences.ensureForEnrollment(enrollment, by ?? { userId, fullName: "" }, req),
+    );
     return this.toEnrollmentDto(enrollment);
   }
 
@@ -138,6 +159,9 @@ export class LearningService {
       data: { status: "CANCELLED", cancelledAt: new Date() },
     });
     this.log(AuditAction.ENROLLMENT_CANCELLED, actor, "enrollment", enrollment.id, { courseId }, req);
+    await this.licenceStep("revoke", enrollment.id, () =>
+      this.licences.revokeForEnrollment(enrollment, actor, req, "enrolment cancelled"),
+    );
     return { cancelled: true };
   }
 
@@ -237,13 +261,25 @@ export class LearningService {
     if (enrollment.status !== "ACTIVE" && enrollment.status !== "COMPLETED")
       throw forbidden("ثبت‌نامت فعال نیست.");
     // the server bounds the position: never beyond the item's duration (+15 s tolerance)
-    const position = item.durationSec > 0 ? Math.min(positionSec, item.durationSec + 15) : positionSec;
+    const bounded = item.durationSec > 0 ? Math.min(positionSec, item.durationSec + 15) : positionSec;
     // a position far past the end is not a credible "watched to the end" signal (seeking ≠ watching)
     const credible = item.durationSec <= 0 || positionSec <= item.durationSec + 60;
-    const itemCompleted = credible && item.durationSec > 0 && position >= Math.ceil(item.durationSec * COMPLETION_RATIO);
 
     const result = await this.prisma.transaction(async (tx) => {
       const prev = await tx.courseItemProgress.findUnique({ where: { userId_itemId: { userId, itemId } } });
+      // A timed item (video) can only be as far as the time the learner was actually present: the
+      // gap since the previous report, capped at PROGRESS_MAX_GAP_SEC (+ a one-off grace). No player
+      // reports watch time to us, so this heartbeat clock is the only credible one, and a long pause
+      // earns nothing. Items without a duration (file/quiz/external session) are "done" once opened.
+      const now = Date.now();
+      const gap = prev?.lastReportAt
+        ? Math.min(Math.max(0, Math.floor((now - prev.lastReportAt.getTime()) / 1000)), PROGRESS_MAX_GAP_SEC)
+        : 0;
+      const accumulatedSec = (prev?.accumulatedSec ?? 0) + gap;
+      const elapsed = accumulatedSec + PROGRESS_CLOCK_GRACE_SEC;
+      const position = item.durationSec > 0 ? Math.min(bounded, Math.max(elapsed, prev?.maxPositionSec ?? 0)) : bounded;
+      const itemCompleted =
+        credible && (item.durationSec > 0 ? position >= Math.ceil(item.durationSec * COMPLETION_RATIO) : true);
       // furthest point reached never goes back; completion is permanent
       const completedAt = prev?.completedAt ?? (itemCompleted ? new Date() : null);
       await tx.courseItemProgress.upsert({
@@ -255,11 +291,16 @@ export class LearningService {
           positionSec: position,
           maxPositionSec: position,
           completedAt,
+          openedAt: new Date(),
+          accumulatedSec,
+          lastReportAt: new Date(),
         },
         update: {
           positionSec: position,
           maxPositionSec: Math.max(position, prev?.maxPositionSec ?? 0),
           completedAt,
+          accumulatedSec,
+          lastReportAt: new Date(),
         },
       });
       const items = await tx.courseItem.findMany({ where: { courseId: item.courseId, isPublished: true } });
@@ -279,7 +320,7 @@ export class LearningService {
             : {}),
         },
       });
-      return { pct, allDone };
+      return { pct, allDone, itemCompleted };
     });
     if (result.allDone && enrollment.status !== "COMPLETED") {
       this.log(
@@ -291,7 +332,53 @@ export class LearningService {
         req,
       );
     }
-    return { progressPct: result.pct, completed: result.allDone, itemCompleted };
+    return { progressPct: result.pct, completed: result.allDone, itemCompleted: result.itemCompleted };
+  }
+
+  // ---------- lessons (Phase 3: hosted video + other items) ----------
+  /**
+   * Everything the learner page needs for one course: its items with the learner's progress and the
+   * SpotPlayer licence (key included only while it works). Opening the page also retries a licence
+   * that failed to issue earlier.
+   */
+  async lessons(userId: string, courseId: string, actor: PrincipalUser, req: RequestInfo): Promise<LessonsDto> {
+    const course = await this.visibleCourse(courseId);
+    const enrollment = await this.prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId, courseId } },
+    });
+    if (!enrollment) throw forbidden("برای دیدن درس‌های دوره اول در آن ثبت‌نام کن.");
+    if (enrollment.status !== "ACTIVE" && enrollment.status !== "COMPLETED")
+      throw forbidden("ثبت‌نامت فعال نیست.");
+    let licence: LessonsDto["licence"] = null;
+    if (course.spotCourseIds.length > 0) {
+      await this.licenceStep("ensure", enrollment.id, () => this.licences.ensureForEnrollment(enrollment, actor, req));
+      licence = await this.licences.forKey(userId, courseId, enrollment.id);
+    }
+    const [items, rows] = await Promise.all([
+      this.prisma.courseItem.findMany({ where: { courseId, isPublished: true }, orderBy: { sortOrder: "asc" } }),
+      this.prisma.courseItemProgress.findMany({ where: { enrollmentId: enrollment.id } }),
+    ]);
+    const progress = new Map(rows.map((r) => [r.itemId, r]));
+    return {
+      course: { id: course.id, title: course.title },
+      enrollment: { id: enrollment.id, status: enrollment.status, progressPct: enrollment.progressPct },
+      licence,
+      items: items.map((i) => {
+        const p = progress.get(i.id);
+        return {
+          id: i.id,
+          title: i.title,
+          kind: i.kind,
+          sortOrder: i.sortOrder,
+          durationSec: i.durationSec,
+          spotItemId: i.spotItemId ?? null,
+          externalUrl: i.externalUrl ?? null,
+          completed: !!p?.completedAt,
+          positionSec: p?.positionSec ?? 0,
+          maxPositionSec: p?.maxPositionSec ?? 0,
+        };
+      }),
+    };
   }
 
   // ---------- reviews ----------
@@ -508,6 +595,13 @@ export class LearningService {
       { courseId: enrollment.courseId, status, userId: enrollment.userId },
       req,
     );
+    const ref = { userId: enrollment.userId, courseId: enrollment.courseId, id: enrollment.id };
+    if (status === "CANCELLED") {
+      await this.licenceStep("revoke", id, () => this.licences.revokeForEnrollment(ref, actor, req, "enrolment cancelled by staff"));
+    } else {
+      await this.licenceStep("restore", id, () => this.licences.restoreForEnrollment(ref, actor, req));
+      await this.licenceStep("ensure", id, () => this.licences.ensureForEnrollment(ref, actor, req));
+    }
     return { id, status: updated.status };
   }
 }

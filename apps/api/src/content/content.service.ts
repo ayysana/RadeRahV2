@@ -349,6 +349,7 @@ export class ContentService {
           kind: item.kind ?? "VIDEO",
           durationSec: item.durationSec ?? 0,
           externalUrl: item.externalUrl ?? null,
+          spotItemId: item.spotItemId ?? null,
           isPublished: item.isPublished ?? false,
           sortOrder: 10_000 + i,
         };

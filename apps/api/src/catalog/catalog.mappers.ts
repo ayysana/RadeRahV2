@@ -40,6 +40,8 @@ export const toItemDto = (item: CourseItem, progress?: CourseItemProgress | null
   sortOrder: item.sortOrder,
   durationSec: item.durationSec,
   isPublished: item.isPublished,
+  spotItemId: item.spotItemId ?? null,
+  externalUrl: item.externalUrl ?? null,
   progress: progress
     ? {
         positionSec: progress.positionSec,
@@ -95,6 +97,7 @@ export function toCourseDto(
     price: course.price,
     status: course.status,
     publishedAt: course.publishedAt?.toISOString() ?? null,
+    spotCourseIds: course.spotCourseIds,
     ratingAvg: rating?.ratingAvg ?? 0,
     ratingCount: rating?.ratingCount ?? 0,
     studentCount,

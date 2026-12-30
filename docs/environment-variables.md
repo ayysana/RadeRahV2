@@ -35,6 +35,13 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `MAIL_PROVIDER` | – | `console` | `console` \| `mock` \| `smtp`. Production: `smtp` only. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | ✔ (user, pass) | `587` / `false` | SMTP account (TLS ≥ 1.2). |
 | `MAIL_FROM` | – | `no-reply@raderah.ir` | From address. |
+| `SPOTPLAYER_PROVIDER` | – | `mock` | `mock` (development/tests, never contacts SpotPlayer) \| `panel` (real panel API). Production: `panel` only. |
+| `SPOTPLAYER_API_KEY` | ✔ | *(empty)* | SpotPlayer panel API key (`$API` header). Required in production. |
+| `SPOTPLAYER_PANEL_URL` / `SPOTPLAYER_APP_URL` | – | `https://panel.spotplayer.ir` / `https://app.spotplayer.ir` | API origin (licence create/edit) and web-player origin (cookie sync). Exact `https://` origins in production. |
+| `SPOTPLAYER_TEST_MODE` | – | `false` | Licences carry SpotPlayer's `test` flag. Refused in production. |
+| `SPOTPLAYER_WEB_DEVICES` | – | `1` | Web-player devices per licence (0–99). |
+| `SPOTPLAYER_TIMEOUT_MS` | – | `10000` | Outbound SpotPlayer call timeout (1000–60000). |
+| `SPOTX_MAX_PER_IP_PER_MINUTE` | – | `30` | Rate limit of the web-player cookie-sync route (`/api/v1/spotx`), per IP. |
 
 ## Compose / infrastructure (`infra/.env.prod`)
 

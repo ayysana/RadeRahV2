@@ -51,6 +51,16 @@ export class LearningController {
     return ok(await this.learning.mine(user.userId));
   }
 
+  /** Phase 3: the learner's lesson list + SpotPlayer licence for one enrolled course */
+  @Get("me/courses/:id/lessons")
+  async lessons(
+    @Param(zodPipe(courseParamsSchema)) params: { id: string },
+    @CurrentUser() user: PrincipalUser,
+    @AuthRequest() req: RequestWithAuth,
+  ) {
+    return ok(await this.learning.lessons(user.userId, params.id, user, requestInfo(req)));
+  }
+
   @Get("me/overview")
   async overview(@CurrentUser() user: PrincipalUser) {
     return ok(await this.learning.overview(user.userId));

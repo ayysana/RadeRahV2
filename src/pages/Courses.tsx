@@ -593,18 +593,26 @@ export function CoursePage() {
                 </ul>
 
                 {enrolled ? (
-                  c.link ? (
-                    <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq mt-5 w-full justify-center py-3 text-base">
-                      ورود به کلاس در رومیت
+                  <div className="mt-5 space-y-3">
+                    {c.link ? (
+                      <a href={c.link} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center py-3 text-base">
+                        ورود به کلاس در رومیت
+                        <IcArrow className="h-5 w-5" />
+                      </a>
+                    ) : (
+                      <div className="rounded-xl border border-turq/40 bg-turq/10 p-4 text-center">
+                        <p className="flex items-center justify-center gap-2 font-black text-turq"><IcCheck className="h-5 w-5" /> ثبت‌نام شدی!</p>
+                        <p className="mt-1.5 text-xs leading-6 text-slate-400">لینک ورود به کلاس در رومیت به‌زودی همین‌جا قرار می‌گیرد.</p>
+                      </div>
+                    )}
+                    <Link to={`${coursePath(c)}/watch`} className="btn-turq w-full justify-center py-3 text-base">
+                      ورود به درس‌های دوره
                       <IcArrow className="h-5 w-5" />
-                    </a>
-                  ) : (
-                    <div className="mt-5 rounded-xl border border-turq/40 bg-turq/10 p-4 text-center">
-                      <p className="flex items-center justify-center gap-2 font-black text-turq"><IcCheck className="h-5 w-5" /> ثبت‌نام شدی!</p>
-                      <p className="mt-1.5 text-xs leading-6 text-slate-400">لینک ورود به کلاس در رومیت به‌زودی همین‌جا قرار می‌گیرد.</p>
-                      <button onClick={onCancel} disabled={busy} className="mt-3 cursor-pointer text-xs font-bold text-slate-400 transition hover:text-coral disabled:opacity-60">لغو ثبت‌نام</button>
-                    </div>
-                  )
+                    </Link>
+                    <button onClick={onCancel} disabled={busy} className="mx-auto block cursor-pointer text-xs font-bold text-slate-400 transition hover:text-coral disabled:opacity-60">
+                      لغو ثبت‌نام
+                    </button>
+                  </div>
                 ) : (
                   <button onClick={onRegister} disabled={busy} className="btn-saff mt-5 w-full justify-center py-3 text-base disabled:cursor-not-allowed disabled:opacity-60">
                     {busy ? "در حال ثبت…" : "ثبت‌نام در دوره"}

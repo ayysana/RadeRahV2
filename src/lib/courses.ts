@@ -46,6 +46,8 @@ export interface SpecialCourse {
   intro: string;
   outcomes: string[];
   audience: string[];
+  /* شناسه‌های دوره در اسپات‌پلیر (خالی = بدون ویدئوی میزبان‌شده) */
+  spotCourseIds: string[];
   /* دادهٔ زنده از سرور */
   price: number;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED";

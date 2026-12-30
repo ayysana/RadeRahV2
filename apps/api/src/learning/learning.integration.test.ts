@@ -154,31 +154,60 @@ describe("enrolment", () => {
 });
 
 describe("progress", () => {
-  it("is computed server-side: bounded positions, 90 % completion, permanent completion, course completion", async () => {
+  it("is computed server-side: presence ceiling, capped gaps, clamped positions, 90 % completion, permanent completion, course completion", async () => {
     const student = await signInStudent(app, api, "09120000001");
     const items = await giveItems(COURSE_A, 2, 1000);
     await withSession(api.post(`/api/v1/courses/${COURSE_A}/enroll`), student).send({});
 
     const p = (itemId: string, positionSec: number) => withSession(api.put(`/api/v1/me/items/${itemId}/progress`), student).send({ positionSec });
-    // a position far beyond the duration is clamped (+15 s) and is not trusted as "watched to the end"
-    expectStatus(await p(items[0]!.id, 50_000), 200);
+    const me = (await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(student))).body.data.user.id as string;
+    // simulates `seconds` of presence (the learner's page kept reporting): the server's presence counters
+    const present = (itemId: string, seconds: number) =>
+      prisma.courseItemProgress.update({ where: { userId_itemId: { userId: me, itemId } }, data: { accumulatedSec: seconds, lastReportAt: new Date() } });
+
+    // opening the lesson starts the clock: the first report is 0
+    expectStatus(await p(items[0]!.id, 0), 200);
+    // no time was spent: a "watched to the end" claim posted at once is capped by the presence clock (+15 s grace)
+    expect((await p(items[0]!.id, 50_000)).body.data).toMatchObject({ itemCompleted: false, progressPct: 0 });
     let row = await prisma.courseItemProgress.findFirstOrThrow();
-    expect(row).toMatchObject({ positionSec: 1015, maxPositionSec: 1015, completedAt: null });
+    expect(row).toMatchObject({ positionSec: 15, maxPositionSec: 15, completedAt: null, accumulatedSec: 0 });
+    expect(row.openedAt).not.toBeNull();
+    // a long pause (the page was closed for an hour) earns at most the gap cap, however long it lasted
+    await prisma.courseItemProgress.updateMany({ data: { lastReportAt: new Date(Date.now() - 3_600_000) } });
+    expect((await p(items[0]!.id, 50_000)).body.data.itemCompleted).toBe(false);
+    expect((await prisma.courseItemProgress.findFirstOrThrow()).maxPositionSec).toBe(75); // 60 s cap + 15 s grace
 
-    expect((await p(items[0]!.id, 500)).body.data).toMatchObject({ itemCompleted: false, progressPct: 0 });
+    // after 10 minutes of presence a position of 500 s is accepted
+    await present(items[0]!.id, 600);
+    expect((await p(items[0]!.id, 500)).body.data.itemCompleted).toBe(false);
     row = await prisma.courseItemProgress.findFirstOrThrow();
-    expect(row).toMatchObject({ positionSec: 500, maxPositionSec: 1015 }); // furthest point kept
+    expect(row).toMatchObject({ positionSec: 500, maxPositionSec: 500 }); // furthest point kept
+    expect((await p(items[0]!.id, 50_000)).body.data.itemCompleted).toBe(false);
+    expect((await prisma.courseItemProgress.findFirstOrThrow()).maxPositionSec).toBe(615); // bounded by presence, not by the claim
 
-    expect((await p(items[0]!.id, 910)).body.data).toMatchObject({ itemCompleted: true, progressPct: 50, completed: false }); // a credible end position completes
+    // after the whole duration a credible end position completes; beyond the end it is clamped (+15 s) but not trusted
+    await present(items[0]!.id, 1000);
+    expect((await p(items[0]!.id, 50_000)).body.data.itemCompleted).toBe(false);
+    expect(await prisma.courseItemProgress.findFirstOrThrow()).toMatchObject({ positionSec: 1015, maxPositionSec: 1015, completedAt: null });
+    expect((await p(items[0]!.id, 910)).body.data).toMatchObject({ itemCompleted: true, progressPct: 50, completed: false });
     expect((await prisma.courseItemProgress.findFirstOrThrow()).completedAt).not.toBeNull();
     expect((await p(items[0]!.id, 10)).body.data.itemCompleted).toBe(false); // re-watching never un-completes…
     expect((await prisma.courseItemProgress.findFirstOrThrow()).completedAt).not.toBeNull(); // …and the record keeps it
 
+    // a second lesson needs its own presence
+    expect((await p(items[1]!.id, 1000)).body.data.itemCompleted).toBe(false);
+    await present(items[1]!.id, 1000);
     expect((await p(items[1]!.id, 1000)).body.data).toMatchObject({ itemCompleted: true, progressPct: 100, completed: true });
     const enrollment = await prisma.enrollment.findFirstOrThrow();
     expect(enrollment).toMatchObject({ status: "COMPLETED", progressPct: 100 });
     expect(enrollment.completedAt).not.toBeNull();
     expect(enrollment.lastActivityAt).not.toBeNull();
+
+    // an item without a duration (file / quiz / external session) is done once the learner opens it
+    const file = await prisma.courseItem.create({ data: { courseId: COURSE_A, title: "فایل تمرین", kind: "FILE", durationSec: 0, externalUrl: "https://example.com/tamrin.pdf", sortOrder: 50, isPublished: true } });
+    // the percentage is recomputed on the next progress report (a published item alone does not rewrite history)
+    expect((await p(file.id, 0)).body.data).toMatchObject({ itemCompleted: true, progressPct: 100, completed: true });
+    expect(await prisma.courseItemProgress.findFirstOrThrow({ where: { itemId: file.id } })).toMatchObject({ positionSec: 0, completedAt: expect.any(Date) });
 
     const mine = await api.get("/api/v1/me/enrollments").set("Cookie", cookieHeader(student));
     expect(mine.body.data[0]).toMatchObject({ status: "COMPLETED", progressPct: 100, items: expect.arrayContaining([expect.objectContaining({ progress: expect.objectContaining({ completedAt: expect.any(String) }) })]) });

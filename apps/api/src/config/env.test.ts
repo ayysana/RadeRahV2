@@ -82,6 +82,15 @@ describe("environment validation", () => {
     expect(env.MAIL_PROVIDER).toBe("smtp");
   });
 
+  it("requires the real SpotPlayer panel API in production (no mock, key, https, no test licences)", () => {
+    expect(validateEnv(hardened()).SPOTPLAYER_PROVIDER).toBe("panel");
+    expect(() => validateEnv(hardened({ SPOTPLAYER_PROVIDER: "mock" }))).toThrow(/SPOTPLAYER_PROVIDER/);
+    expect(() => validateEnv(hardened({ SPOTPLAYER_API_KEY: "" }))).toThrow(/SPOTPLAYER_API_KEY/);
+    expect(() => validateEnv(hardened({ SPOTPLAYER_PANEL_URL: "http://panel.spotplayer.ir" }))).toThrow(/SPOTPLAYER_PANEL_URL/);
+    expect(() => validateEnv(hardened({ SPOTPLAYER_TEST_MODE: "true" }))).toThrow(/SPOTPLAYER_TEST_MODE/);
+    expect(validateEnv({ ...base }).SPOTPLAYER_PROVIDER).toBe("mock"); // development default
+  });
+
   it("reports every problem at once", () => {
     try {
       validateEnv({
@@ -117,6 +126,8 @@ function hardened(overrides: Record<string, string> = {}) {
     KAVENEGAR_OTP_TEMPLATE: "raderah-otp",
     MAIL_PROVIDER: "smtp",
     SMTP_HOST: "smtp.example.com",
+    SPOTPLAYER_PROVIDER: "panel",
+    SPOTPLAYER_API_KEY: "spotplayer-test-key",
     PUBLIC_WEB_URL: "https://raderah.ir",
     ...overrides,
   };

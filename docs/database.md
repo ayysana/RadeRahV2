@@ -75,6 +75,17 @@ Seeds: `prisma/seed/reference-catalog.ts` holds the approved catalog verbatim (7
 published courses) and is inserted by both seed modes; `seedDemoContent` adds (development only) three demo items
 per course, enrolments and one approved + one pending review for the demo student.
 
+## 4b. Phase 3 — SpotPlayer licences and presence-based progress
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `spot_licences` | One SpotPlayer licence per enrolment: UNIQUE `(userId, courseId, enrollmentId)` · `status` (`PENDING|ACTIVE|FAILED|REVOKED`) · `remoteId` (SpotPlayer `_id`) · `keyEnc` (**sealed** licence key, readable only for its owner while `ACTIVE`) · `url` · `payload` (our reference echoed by SpotPlayer) · `lastError` · `attempts` · `issuedAt`, `revokedAt`. `ON DELETE CASCADE` from users, courses and enrolments. |
+| `course_item_progress` (Phase 3 columns) | `openedAt` (first open) · `accumulatedSec` (credited presence time: gaps between consecutive reports, each capped at 60 s) · `lastReportAt`. The ceiling for a credible position is `accumulatedSec + 15`. |
+
+Migrations: `20261230093000_spotplayer_licences`, `20261230093100_spot_licence_updated_default`,
+`20261230100000_progress_accumulated`. Losing `FIELD_ENCRYPTION_KEY` also makes licence keys unreadable
+(`forKey` then fails closed: the learner page reports the licence as unavailable instead of showing a wrong key).
+
 ## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction

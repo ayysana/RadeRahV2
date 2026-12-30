@@ -16,6 +16,7 @@ import {
 } from "../auth/principal.js";
 import { ok, zodPipe } from "../common/index.js";
 import { UsersService } from "./users.service.js";
+import { LicencesService } from "../spotplayer/index.js";
 
 const idParamsSchema = z.object({ id: z.string().min(1).max(26) });
 
@@ -26,7 +27,9 @@ const idParamsSchema = z.object({ id: z.string().min(1).max(26) });
 @Controller("users")
 @RequirePermission("users.read")
 export class UsersAdminController {
-  constructor(private readonly users: UsersService) {}
+  constructor(private readonly users: UsersService,
+    private readonly licences: LicencesService,
+  ) {}
 
   @Get()
   async list(@Query(zodPipe(adminUserQuerySchema)) query: AdminUserQuery) {
@@ -51,8 +54,11 @@ export class UsersAdminController {
     let user = await this.users.getById(params.id);
     if (body.role && body.role !== user.role)
       user = await this.users.changeRole(actor, params.id, body.role, info);
-    if (body.status && body.status !== user.status)
+    if (body.status && body.status !== user.status) {
       user = await this.users.changeStatus(actor, params.id, body.status, info);
+      // a suspended account must not keep playing: block its SpotPlayer licences too
+      if (body.status === "SUSPENDED") await this.licences.revokeAllForUser(params.id, actor, info, "account suspended");
+    }
     return ok(this.users.toListItem(user));
   }
 

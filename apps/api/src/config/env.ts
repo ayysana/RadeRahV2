@@ -110,6 +110,22 @@ const baseSchema = z.object({
   SMTP_USER: z.string().default(""),
   SMTP_PASS: z.string().default(""),
   MAIL_FROM: z.string().trim().default("no-reply@raderah.ir"),
+
+  // ---- SpotPlayer (video licences + web player cookie sync) ----
+  SPOTPLAYER_PROVIDER: z.enum(["mock", "panel"]).default("mock"),
+  SPOTPLAYER_API_KEY: z.string().trim().default(""),
+  SPOTPLAYER_PANEL_URL: z.string().trim().default("https://panel.spotplayer.ir"),
+  SPOTPLAYER_APP_URL: z.string().trim().default("https://app.spotplayer.ir"),
+  /** create licences with SpotPlayer's "test" flag (never in production) */
+  SPOTPLAYER_TEST_MODE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  /** web-player devices allowed per licence (SpotPlayer device p6, 0–99) */
+  SPOTPLAYER_WEB_DEVICES: z.coerce.number().int().min(0).max(99).default(1),
+  SPOTPLAYER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
+  /** outbound cookie-sync requests per IP per minute (/spotx) */
+  SPOTX_MAX_PER_IP_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(30),
 });
 
 export type Env = z.infer<typeof baseSchema>;
@@ -174,6 +190,30 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
       path: ["SMTP_HOST"],
       message: "SMTP_HOST is required when MAIL_PROVIDER=smtp",
     });
+  }
+  if (env.SPOTPLAYER_PROVIDER !== "panel") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["SPOTPLAYER_PROVIDER"],
+      message: "production must use the real SpotPlayer panel API (SPOTPLAYER_PROVIDER=panel); mock is refused",
+    });
+  } else if (!env.SPOTPLAYER_API_KEY) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["SPOTPLAYER_API_KEY"],
+      message: "SPOTPLAYER_API_KEY is required when SPOTPLAYER_PROVIDER=panel",
+    });
+  }
+  for (const [name, value] of [
+    ["SPOTPLAYER_PANEL_URL", env.SPOTPLAYER_PANEL_URL],
+    ["SPOTPLAYER_APP_URL", env.SPOTPLAYER_APP_URL],
+  ] as const) {
+    if (!/^https:\/\/[^\s/]+$/.test(value)) {
+      ctx.addIssue({ code: "custom", path: [name], message: `${name} must be an exact https:// origin` });
+    }
+  }
+  if (env.SPOTPLAYER_TEST_MODE) {
+    ctx.addIssue({ code: "custom", path: ["SPOTPLAYER_TEST_MODE"], message: "test licences are refused in production" });
   }
   if (!env.TRUST_PROXY) {
     ctx.addIssue({

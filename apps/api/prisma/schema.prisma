@@ -15,16 +15,16 @@ datasource db {
 
 // ---------- تنظیمات سیستم (key/value JSON) — Phase 0 ----------
 model SystemSetting {
-  key        String   @id @db.VarChar(80)
+  key       String   @id @db.VarChar(80)
   /// JSON value; shape documented per key in src/settings/setting-keys.ts
-  value      Json
-  label      String   @db.VarChar(120)
-  group      String   @db.VarChar(40)
+  value     Json
+  label     String   @db.VarChar(120)
+  group     String   @db.VarChar(40)
   /// اگر true، مقدار از طریق API عمومی (بدون احراز هویت) خوانده می‌شود
-  isPublic   Boolean  @default(false)
-  updatedBy  String?  @db.VarChar(26)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  isPublic  Boolean  @default(false)
+  updatedBy String?  @db.VarChar(26)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([group])
   @@map("system_settings")
@@ -44,35 +44,36 @@ enum UserStatus {
 }
 
 model User {
-  id            String     @id @default(cuid(1)) @db.VarChar(26)
+  id                  String     @id @default(cuid(1)) @db.VarChar(26)
   /// E.164 (+989xxxxxxxxx) — encrypted with the deterministic field cipher (equality/unique index preserved)
-  phone         String?    @unique @db.VarChar(400)
+  phone               String?    @unique @db.VarChar(400)
   /// lowercase — encrypted with the deterministic field cipher
-  email         String?    @unique @db.VarChar(600)
-  fullName      String     @db.VarChar(80)
-  role          UserRole   @default(STUDENT)
-  status        UserStatus  @default(ACTIVE)
+  email               String?    @unique @db.VarChar(600)
+  fullName            String     @db.VarChar(80)
+  role                UserRole   @default(STUDENT)
+  status              UserStatus @default(ACTIVE)
   /// argon2id hash (staff only)
-  passwordHash  String?    @db.VarChar(255)
-  mfaEnabled    Boolean    @default(false)
+  passwordHash        String?    @db.VarChar(255)
+  mfaEnabled          Boolean    @default(false)
   /// AES-256-GCM encrypted TOTP secret (base32 inside)
-  mfaSecretEnc  String?    @db.Text
+  mfaSecretEnc        String?    @db.Text
   /// secret generated during enrollment, verified before mfaEnabled is set
-  mfaPendingSecretEnc String? @db.Text
+  mfaPendingSecretEnc String?    @db.Text
   /// last TOTP time-step accepted — replay protection (codes for older steps are rejected)
-  mfaLastCounter Int       @default(0)
-  failedLoginCount Int     @default(0)
-  lockedUntil   DateTime?
-  lastLoginAt    DateTime?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  mfaLastCounter      Int        @default(0)
+  failedLoginCount    Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
-  sessions       Session[]
-  mfaChallenges  MfaChallenge[]
-  recoveryCodes  MfaRecoveryCode[]
-  auditsAsActor  AuditLog[] @relation("AuditActor")
-  enrollments    Enrollment[]
-  reviews        Review[]
+  sessions      Session[]
+  mfaChallenges MfaChallenge[]
+  recoveryCodes MfaRecoveryCode[]
+  auditsAsActor AuditLog[]        @relation("AuditActor")
+  enrollments   Enrollment[]
+  spotLicences  SpotLicence[]
+  reviews       Review[]
 
   @@index([role])
   @@index([status])
@@ -103,22 +104,22 @@ enum SessionKind {
 }
 
 model Session {
-  id          String      @id @default(cuid(1)) @db.VarChar(26)
-  userId      String      @db.VarChar(26)
-  kind        SessionKind
+  id           String      @id @default(cuid(1)) @db.VarChar(26)
+  userId       String      @db.VarChar(26)
+  kind         SessionKind
   /// SHA-256 of the opaque session token (cookie value is never stored)
-  tokenHash   String      @unique @db.Char(64)
+  tokenHash    String      @unique @db.Char(64)
   /// SHA-256 of the CSRF secret bound to this session (also sent to the browser as a readable cookie)
-  csrfHash    String      @db.Char(64)
-  ip          String?     @db.VarChar(64)
-  userAgent   String?     @db.VarChar(300)
-  createdAt   DateTime    @default(now())
-  lastSeenAt  DateTime    @default(now())
-  expiresAt   DateTime
-  revokedAt   DateTime?
-  revokeReason String?    @db.VarChar(40)
+  csrfHash     String      @db.Char(64)
+  ip           String?     @db.VarChar(64)
+  userAgent    String?     @db.VarChar(300)
+  createdAt    DateTime    @default(now())
+  lastSeenAt   DateTime    @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?     @db.VarChar(40)
 
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
   @@index([expiresAt])
@@ -132,18 +133,18 @@ enum MfaPurpose {
 }
 
 model MfaChallenge {
-  id         String    @id @default(cuid(1)) @db.VarChar(26)
-  userId     String    @db.VarChar(26)
+  id         String     @id @default(cuid(1)) @db.VarChar(26)
+  userId     String     @db.VarChar(26)
   /// LOGIN = second factor after password; ENROLL = first-time enrollment after accepting an invitation
   purpose    MfaPurpose @default(LOGIN)
   /// SHA-256 of the ticket
-  tokenHash  String    @unique @db.Char(64)
-  attempts   Int       @default(0)
+  tokenHash  String     @unique @db.Char(64)
+  attempts   Int        @default(0)
   expiresAt  DateTime
   consumedAt DateTime?
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime   @default(now())
 
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
   @@map("mfa_challenges")
@@ -158,7 +159,7 @@ model MfaRecoveryCode {
   usedAt    DateTime?
   createdAt DateTime  @default(now())
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, codeHash])
   @@index([userId, usedAt])
@@ -167,17 +168,17 @@ model MfaRecoveryCode {
 
 // ---------- دعوت کارمندان — Phase 1 ----------
 model StaffInvitation {
-  id          String   @id @default(cuid(1)) @db.VarChar(26)
+  id          String    @id @default(cuid(1)) @db.VarChar(26)
   /// encrypted lowercase e-mail
-  email       String   @db.VarChar(600)
-  fullName    String?  @db.VarChar(80)
+  email       String    @db.VarChar(600)
+  fullName    String?   @db.VarChar(80)
   role        UserRole
   /// SHA-256 of the invitation token (the token is only ever sent by e-mail)
-  tokenHash   String   @unique @db.Char(64)
-  invitedById String?  @db.VarChar(26)
+  tokenHash   String    @unique @db.Char(64)
+  invitedById String?   @db.VarChar(26)
   expiresAt   DateTime
   usedAt      DateTime?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   @@index([email])
   @@map("staff_invitations")
@@ -198,7 +199,7 @@ model AuditLog {
   requestId  String?  @db.VarChar(64)
   createdAt  DateTime @default(now())
 
-  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([actorId, createdAt])
   @@index([action, createdAt])
@@ -234,12 +235,12 @@ model Major {
 
 /// شاخهٔ تخصصی زیر رشته — کلید = «<majorId>.<slug>» (auto زیر برق و مکانیک جدا است)
 model Category {
-  id        String @id @db.VarChar(80)
-  majorId   String @db.VarChar(40)
-  slug      String @db.VarChar(40)
-  title     String @db.VarChar(80)
-  desc      String @db.VarChar(400)
-  sortOrder Int    @default(0)
+  id        String  @id @db.VarChar(80)
+  majorId   String  @db.VarChar(40)
+  slug      String  @db.VarChar(40)
+  title     String  @db.VarChar(80)
+  desc      String  @db.VarChar(400)
+  sortOrder Int     @default(0)
   isActive  Boolean @default(true)
 
   major   Major    @relation(fields: [majorId], references: [id], onDelete: Cascade)
@@ -258,38 +259,39 @@ enum CourseArt {
 
 /// دورهٔ تخصصی — محتوای تأییدشدهٔ طراحی اینجا زندگی می‌کند (نه در باندل جاوااسکریپت)
 model Course {
-  id            String         @id @db.VarChar(60) // slug: car-electrical-system
-  categoryId    String         @db.VarChar(80)
+  id            String        @id @db.VarChar(60) // slug: car-electrical-system
+  categoryId    String        @db.VarChar(80)
   /// غیرطبقه‌بندی‌شده از شاخه (مسیریابی درختی /courses/<major>/<cat>/<course>)
-  majorId       String         @db.VarChar(40)
-  title         String         @db.VarChar(120)
-  hours         Int            @default(0)
-  instructor    String         @db.VarChar(80)
-  instructorBio String         @db.VarChar(200)
-  provider      String         @db.VarChar(120)
-  certificate   String         @db.VarChar(200)
-  platform      String         @db.VarChar(120)
+  majorId       String        @db.VarChar(40)
+  title         String        @db.VarChar(120)
+  hours         Int           @default(0)
+  instructor    String        @db.VarChar(80)
+  instructorBio String        @db.VarChar(200)
+  provider      String        @db.VarChar(120)
+  certificate   String        @db.VarChar(200)
+  platform      String        @db.VarChar(120)
   /// لینک ثبت‌نام/ورود به کلاس (رومیت) — تا دریافت لینک خالی می‌ماند
-  link          String         @default("") @db.VarChar(600)
-  art           CourseArt      @default(GENERIC)
-  intro         String         @db.Text
-  outcomes      String[]       @default([])
-  audience      String[]       @default([])
+  link          String        @default("") @db.VarChar(600)
+  art           CourseArt     @default(GENERIC)
+  intro         String        @db.Text
+  outcomes      String[]      @default([])
+  audience      String[]      @default([])
   /// تومان؛ ۰ = بدون هزینه (ثبت‌نام مستقیم) — تا فاز ۵ پرداخت فعّال نیست
-  price         Int            @default(0)
-  status        ContentStatus  @default(DRAFT)
-  sortOrder     Int            @default(0)
+  price         Int           @default(0)
+  status        ContentStatus @default(DRAFT)
+  sortOrder     Int           @default(0)
   publishedAt   DateTime?
   /// شناسه‌های دوره در پنل SpotPlayer — فاز ۳
-  spotCourseIds String[]       @default([])
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  spotCourseIds String[]      @default([])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  category    Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  major       Major           @relation(fields: [majorId], references: [id], onDelete: Restrict)
-  items       CourseItem[]
-  enrollments Enrollment[]
-  reviews     Review[]
+  category     Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  major        Major         @relation(fields: [majorId], references: [id], onDelete: Restrict)
+  items        CourseItem[]
+  enrollments  Enrollment[]
+  spotLicences SpotLicence[]
+  reviews      Review[]
 
   @@index([categoryId, status, sortOrder])
   @@index([majorId, status])
@@ -339,21 +341,22 @@ enum EnrollmentSource {
 }
 
 model Enrollment {
-  id            String           @id @default(cuid(1)) @db.VarChar(26)
-  userId        String           @db.VarChar(26)
-  courseId      String           @db.VarChar(60)
-  status        EnrollmentStatus @default(ACTIVE)
-  source        EnrollmentSource @default(MANUAL)
+  id             String           @id @default(cuid(1)) @db.VarChar(26)
+  userId         String           @db.VarChar(26)
+  courseId       String           @db.VarChar(60)
+  status         EnrollmentStatus @default(ACTIVE)
+  source         EnrollmentSource @default(MANUAL)
   /// ۰–۱۰۰؛ فقط سرور از روی پیشرفت آیتم‌ها می‌سازد
-  progressPct   Int              @default(0)
-  enrolledAt    DateTime         @default(now())
-  completedAt   DateTime?
-  cancelledAt   DateTime?
+  progressPct    Int              @default(0)
+  enrolledAt     DateTime         @default(now())
+  completedAt    DateTime?
+  cancelledAt    DateTime?
   lastActivityAt DateTime?
 
-  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  course   Course             @relation(fields: [courseId], references: [id], onDelete: Restrict)
-  progress CourseItemProgress[]
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course       Course               @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  progress     CourseItemProgress[]
+  spotLicences SpotLicence[]
 
   @@unique([userId, courseId])
   @@index([courseId, status])
@@ -363,14 +366,20 @@ model Enrollment {
 
 /// آخرین موقعیت پخش هر کاربر برای هر آیتم — «تنها پیشرفت» پیش می‌رود (ماکس)
 model CourseItemProgress {
-  id              String @id @default(cuid(1)) @db.VarChar(26)
-  userId          String @db.VarChar(26)
-  itemId          String @db.VarChar(26)
-  enrollmentId   String @db.VarChar(26)
-  positionSec     Int    @default(0)
-  maxPositionSec  Int    @default(0)
-  completedAt     DateTime?
-  updatedAt        DateTime @updatedAt
+  id             String    @id @default(cuid(1)) @db.VarChar(26)
+  userId         String    @db.VarChar(26)
+  itemId         String    @db.VarChar(26)
+  enrollmentId   String    @db.VarChar(26)
+  positionSec    Int       @default(0)
+  maxPositionSec Int       @default(0)
+  completedAt    DateTime?
+  /// نخستین بار که زبان‌آموز این آیتم را باز کرد
+  openedAt       DateTime?
+  /// مجموع زمانِ «حضور» (فاصلهٔ بین گزارش‌های پیاپی، هر بار حداکثر ۶۰ ثانیه) — سقف باورپذیریِ موقعیت
+  accumulatedSec Int       @default(0)
+  /// زمان آخرین گزارش پیشرفت
+  lastReportAt   DateTime?
+  updatedAt      DateTime  @updatedAt
 
   item       CourseItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
@@ -388,17 +397,17 @@ enum ReviewStatus {
 }
 
 model Review {
-  id          String       @id @default(cuid(1)) @db.VarChar(26)
-  userId      String       @db.VarChar(26)
-  courseId    String       @db.VarChar(60)
-  rating      Int // ۱–۵ (CHECK در مایگریشن)
-  comment     String       @db.VarChar(1000)
-  status      ReviewStatus @default(PENDING)
-  decidedAt   DateTime?
-  decidedById String?      @db.VarChar(26)
+  id           String       @id @default(cuid(1)) @db.VarChar(26)
+  userId       String       @db.VarChar(26)
+  courseId     String       @db.VarChar(60)
+  rating       Int // ۱–۵ (CHECK در مایگریشن)
+  comment      String       @db.VarChar(1000)
+  status       ReviewStatus @default(PENDING)
+  decidedAt    DateTime?
+  decidedById  String?      @db.VarChar(26)
   rejectReason String?      @db.VarChar(200)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
@@ -407,4 +416,47 @@ model Review {
   @@index([courseId, status])
   @@index([status, createdAt])
   @@map("reviews")
+}
+
+// ---------- اسپات‌پلیر: لایسنس پخش ویدئو — Phase 3 ----------
+/// وضعیت لایسنس اسپات‌پلیر: PENDING (در صف صدور)، ACTIVE (صادرشده)، FAILED (خطای سرویس، قابل تلاش دوباره)، REVOKED (مسدودشده)
+enum SpotLicenceStatus {
+  PENDING
+  ACTIVE
+  FAILED
+  REVOKED
+}
+
+/// یک لایسنس اسپات‌پلیر برای هر ثبت‌نام؛ کلید فقط به صاحبش نشان داده می‌شود و مهر و موم‌شده ذخیره می‌شود
+model SpotLicence {
+  id           String            @id @default(cuid(1)) @db.VarChar(26)
+  userId       String            @db.VarChar(26)
+  courseId     String            @db.VarChar(60)
+  enrollmentId String            @db.VarChar(26)
+  status       SpotLicenceStatus @default(PENDING)
+  /// شناسهٔ لایسنس در اسپات‌پلیر (_id)
+  remoteId     String?           @db.VarChar(60)
+  /// کلید لایسنس، مهر و موم‌شده با FieldCipher
+  keyEnc       String?
+  /// مسیر دانلود/پخش که اسپات‌پلیر برمی‌گرداند (url)
+  url          String?           @db.VarChar(400)
+  /// مرجع خودمان (payload) — در صفحهٔ پشتیبانی دوره به‌صورت GET برمی‌گردد
+  payload      String            @db.VarChar(100)
+  /// آخرین خطای سرویس (بدون راز)
+  lastError    String?           @db.VarChar(200)
+  attempts     Int               @default(0)
+  issuedAt     DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @default(now()) @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course     Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId, enrollmentId])
+  @@index([status])
+  @@index([courseId])
+  @@index([userId])
+  @@map("spot_licences")
 }

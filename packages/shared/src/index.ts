@@ -354,7 +354,46 @@ export interface CourseItemDto {
   sortOrder: number;
   durationSec: number;
   isPublished: boolean;
+  /** SpotPlayer video id inside one of the course's SpotPlayer courses */
+  spotItemId: string | null;
+  externalUrl: string | null;
   progress: CourseItemProgressDto | null;
+}
+
+/* ================= SpotPlayer licences + lessons (Phase 3) ================= */
+export type SpotLicenceStatus = "PENDING" | "ACTIVE" | "FAILED" | "REVOKED";
+/** Admin view of a licence (the licence key is never part of it) */
+export interface SpotLicenceDto {
+  id: string;
+  userId: string;
+  userName: string;
+  courseId: string;
+  courseTitle: string;
+  status: SpotLicenceStatus;
+  remoteId: string | null;
+  attempts: number;
+  lastError: string | null;
+  issuedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+export interface LessonsDto {
+  course: { id: string; title: string };
+  enrollment: { id: string; status: EnrollmentStatus; progressPct: number };
+  /** null when the course has no hosted video; the key is present only while the licence works */
+  licence: { status: SpotLicenceStatus; key: string | null; courseIds: string[] } | null;
+  items: Array<{
+    id: string;
+    title: string;
+    kind: CourseItemKind;
+    sortOrder: number;
+    durationSec: number;
+    spotItemId: string | null;
+    externalUrl: string | null;
+    completed: boolean;
+    positionSec: number;
+    maxPositionSec: number;
+  }>;
 }
 export interface CourseDto {
   id: string;
@@ -375,6 +414,8 @@ export interface CourseDto {
   price: number;
   status: ContentStatus;
   publishedAt: string | null;
+  /** SpotPlayer course ids this course is linked to (Phase 3); empty = no hosted video */
+  spotCourseIds: string[];
   ratingAvg: number;
   ratingCount: number;
   studentCount: number;
@@ -503,8 +544,20 @@ export const courseItemInputSchema = z.object({
   kind: z.enum(["VIDEO", "SESSION", "FILE", "QUIZ"]).optional(),
   durationSec: z.coerce.number().int().min(0).max(60 * 60 * 20).optional(),
   externalUrl: z.string().trim().max(600).optional(),
+  /** hosted video (SpotPlayer) — only for VIDEO items */
+  spotItemId: z.string().trim().min(1).max(60).optional(),
   isPublished: z.boolean().optional(),
+}).refine((v) => v.spotItemId === undefined || v.kind === undefined || v.kind === "VIDEO", {
+  message: "فقط آیتم‌های ویدئو می‌توانند ویدئوی میزبان‌شده داشته باشند.",
 });
+export const spotLicenceQuerySchema = searchSchema.extend({
+  status: z.enum(["PENDING", "ACTIVE", "FAILED", "REVOKED"]).optional(),
+  userId: z.string().trim().min(1).max(26).optional(),
+  courseId: z.string().trim().min(1).max(60).optional(),
+});
+export type SpotLicenceQuery = z.infer<typeof spotLicenceQuerySchema>;
+export const spotLicenceReasonSchema = z.object({ reason: z.string().trim().max(200).optional() });
+export type SpotLicenceReasonInput = z.infer<typeof spotLicenceReasonSchema>;
 export const courseItemsReplaceSchema = z.object({
   items: z.array(courseItemInputSchema).max(500),
 });

@@ -65,3 +65,17 @@ performs the comprehensive review and lists the verification results.
 | **Key loss / corrupted sealed data degrades instead of failing**: a phone/e-mail that cannot be opened with `FIELD_ENCRYPTION_KEY` yields `null` for that row (logged by user id, never the value) rather than a 500 for the whole list; cipher failures are a typed `FieldCipherError` | `crypto/field-cipher.ts`, `users/users.service.ts` | `staff-auth.integration.test.ts`, `crypto/field-cipher.test.ts` |
 | Atomic replacement of a course's item list and manual enrolment / status changes are audited | `content.service.ts`, `learning.service.ts`, `audit.service.ts` | same |
 | Frontend never trusts itself for progress or moderation: the course page shows only server-approved reviews, statuses come from `GET /me/reviews` and `GET /me/enrollments` | `src/pages/Courses.tsx`, `src/pages/Dashboard.tsx`, `src/lib/store.tsx` | browser E2E (see `docs/testing.md`) |
+
+## Phase 3 — SpotPlayer and hosted video (implemented and tested against a mock; 🟡 live panel not exercised)
+
+| Control | Where | Verified by |
+| --- | --- | --- |
+| **No mock in production**: `SPOTPLAYER_PROVIDER=panel` + key, `https://` panel/app origins, test licences refused — enforced at boot | `config/env.ts` | `env.test.ts` |
+| **Honesty of the provider**: a licence is recorded `ACTIVE` only when the panel answered with `_id` + `key`; every failure is `FAILED` with a short error; the mock never contacts SpotPlayer and `/spotx` answers `503` instead of faking a cookie | `spotplayer.providers.ts`, `spotplayer.service.ts` | `spotplayer.test.ts`, `spotplayer.integration.test.ts` |
+| **Revocation is never claimed unless it happened**: a licence stays `ACTIVE` with `lastError` when the panel rejects the block | `licences.service.ts` | `spotplayer.integration.test.ts` |
+| **Outbound calls**: fixed `https://` origins (no user-controlled URL), `$API` key only in the request header and never logged, 10 s timeout, `redirect: "error"`, remote ids validated before use, error text sanitised to one short line | `spotplayer.providers.ts`, `spotplayer.service.ts` | `spotplayer.test.ts` |
+| **`/spotx` hardening**: public but rate limited per IP (outbound request per call), cookie value must be lowercase hex (forwarded verbatim, nothing else), a still-valid cookie needs no outbound call, `Secure` in production, `SameSite=Lax`, host-only unless `COOKIE_DOMAIN`, never HttpOnly (required by the player) | `spotplayer.controllers.ts` | `spotplayer.integration.test.ts` |
+| **Licence key exposure**: sealed at rest; returned only to its owner on an active enrolment; the admin list never contains it; a cancelled enrolment or a suspended account closes the page and blocks the licence | `licences.service.ts`, `learning.service.ts`, `users.admin.controller.ts` | `spotplayer.integration.test.ts` |
+| **Progress cannot be faked by a single request**: presence heartbeat with a 60 s gap cap and a 15 s grace, 90 % completion, permanent completion | `learning.service.ts` | `learning.integration.test.ts` |
+| **Personal data sent to SpotPlayer** (required by its API): learner full name and phone as the licence watermark; documented in the privacy notice of the deployment | `licences.service.ts` | manual |
+| CSP allows the player script/styles from `app.spotplayer.ir` and connections to `*.spotplayer.ir`; **must be re-checked with real credentials** (the player's actual endpoints may differ) | `infra/nginx/snippets/security-headers.conf` | manual |
