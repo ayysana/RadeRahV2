@@ -235,6 +235,9 @@ jobs:
         working-directory: apps/api
         env:
           SEED_MODE: production
+          OTP_HMAC_SECRET: local-test-only-otp-hmac-secret-0123456789abcdef
+          MFA_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+          FIELD_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
         run: |
           npx prisma migrate reset --force # reset runs the seed in the configured mode
           npx prisma db seed
@@ -342,7 +345,7 @@ jobs:
       - name: Scan the built images for vulnerabilities (Trivy)
         run: |
           set -eu
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b "$HOME/.local/bin" v0.58.0
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.69.3/contrib/install.sh | sh -s -- -b "$HOME/.local/bin" v0.69.3
           export PATH="$HOME/.local/bin:$PATH"
           trivy --version
           failed=0
