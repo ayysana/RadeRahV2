@@ -8,3 +8,4 @@ export {
   type MailDeliveryResult,
   type MailProvider,
 } from "./mail.service.js";
+export { escapeHtml } from "./templates.js";

@@ -3,6 +3,7 @@ import { ApiErrorCode } from "@raderah/shared";
 import { ApiError, notFound } from "../common/index.js";
 import type { WalletDto, WalletTransactionDto, WalletTxnKind } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
+import { NotificationsService, notifyQuietly, toman } from "../notifications/index.js";
 import { PrismaService, type TransactionClient } from "../prisma/index.js";
 import { SettingsService } from "../settings/index.js";
 import type { Wallet } from "../generated/prisma/client.js";
@@ -54,6 +55,7 @@ export class WalletService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Makes sure the wallet row exists, then locks it for the rest of the caller's transaction. */
@@ -103,7 +105,7 @@ export class WalletService {
       await this.prisma.wallet.upsert({ where: { userId }, update: {}, create: { userId } });
       return false;
     }
-    return this.prisma.transaction(async (tx) => {
+    const granted = await this.prisma.transaction(async (tx) => {
       const wallet = await this.lock(tx, userId);
       const already = await tx.walletTransaction.findFirst({
         where: { userId, kind: "WELCOME_BONUS" },
@@ -117,6 +119,14 @@ export class WalletService {
       });
       return true;
     });
+    if (granted)
+      await notifyQuietly(this.notifications, this.log, "welcome bonus", userId, {
+        kind: "WELCOME_BONUS",
+        title: "هدیهٔ خوش‌آمدگویی به کیف پول اضافه شد",
+        body: `${toman(amount)} تومان به کیف پول شما اضافه شد؛ هنگام خرید دوره می‌توانی از آن استفاده کنی.`,
+        link: "/dashboard",
+      });
+    return granted;
   }
 
   /** Opens the wallet page: existing accounts (also those created before Phase 5) get their bonus here. */

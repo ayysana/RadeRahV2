@@ -875,6 +875,10 @@ export interface AdminStatsDto {
     invoices: number;
   };
   content: { files: number; articlesPublished: number; articlesDraft: number };
+  /** contact inbox (Phase 7) */
+  messages: { new: number };
+  /** mail delivery log: rows the provider did not confirm (still retried up to the limit) */
+  mail: { failed: number };
 }
 
 export const orderQuerySchema = searchSchema.extend({
@@ -886,3 +890,100 @@ export const paymentQuerySchema = searchSchema.extend({
   gateway: z.enum(["ZARINPAL", "IDPAY"]).optional(),
 });
 export type PaymentQuery = z.infer<typeof paymentQuerySchema>;
+
+/* ───────────── Phase 7: notifications, mail log, contact inbox ───────────── */
+
+export type NotificationKind = "PAYMENT_PAID" | "ORDER_DELIVERED" | "REVIEW_DECIDED" | "REFUND" | "WELCOME_BONUS" | "ADMIN";
+export interface NotificationDto {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  /** in-app route (hash) or null */
+  link: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+export interface AdminNotificationDto extends NotificationDto {
+  userId: string;
+  userName: string;
+}
+export const NOTIFICATION_KINDS: NotificationKind[] = ["PAYMENT_PAID", "ORDER_DELIVERED", "REVIEW_DECIDED", "REFUND", "WELCOME_BONUS", "ADMIN"];
+export const notificationListQuerySchema = searchSchema.extend({
+  unreadOnly: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+});
+export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;
+export const adminNotificationQuerySchema = searchSchema.extend({ kind: z.enum(NOTIFICATION_KINDS).optional() });
+export type AdminNotificationQuery = z.infer<typeof adminNotificationQuerySchema>;
+
+/** staff: one message to many learners at once */
+export const broadcastSchema = z
+  .object({
+    audience: z.enum(["ALL_STUDENTS", "ENROLLED"]),
+    /** required for ENROLLED */
+    courseId: z.string().trim().min(1).max(60).optional(),
+    title: z.string().trim().min(3).max(160),
+    body: z.string().trim().min(10).max(1000),
+    link: z
+      .string()
+      .trim()
+      .max(300)
+      .refine((l) => l === "" || /^\/(?![/\\])[^\s]*$/.test(l), "مسیر باید داخل سایت باشد")
+      .optional(),
+    /** also send an e-mail to learners who have an address */
+    email: z.boolean().optional(),
+  })
+  .refine((v) => v.audience !== "ENROLLED" || !!v.courseId, { message: "برای پیام به شرکت‌کنندگان، دوره را انتخاب کن", path: ["courseId"] });
+export type BroadcastInput = z.infer<typeof broadcastSchema>;
+
+export type MailStatus = "PENDING" | "SENT" | "FAILED";
+export interface MailLogDto {
+  id: string;
+  notificationId: string | null;
+  userId: string;
+  /** masked, never the full address */
+  to: string;
+  subject: string;
+  status: MailStatus;
+  attempts: number;
+  error: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+export const mailLogQuerySchema = searchSchema.extend({ status: z.enum(["PENDING", "SENT", "FAILED"]).optional() });
+export type MailLogQuery = z.infer<typeof mailLogQuerySchema>;
+
+export const contactCreateSchema = z
+  .object({
+    name: z.string().trim().min(3).max(80),
+    email: z.string().trim().email().max(254).optional(),
+    phone: z
+      .string()
+      .trim()
+      .transform((p) => p.replace(/[\s\-()]/g, ""))
+      .refine((p) => /^(?:\+98|0098|98|0)?9\d{9}$/.test(p), "شمارهٔ موبایل معتبر نیست")
+      .optional(),
+    subject: z.string().trim().min(5).max(160),
+    body: z.string().trim().min(10).max(4000),
+  })
+  .refine((v) => !!v.email || !!v.phone, { message: "برای پاسخ، دست‌کم ایمیل یا شمارهٔ موبایل بنویس", path: ["email"] });
+export type ContactCreateInput = z.infer<typeof contactCreateSchema>;
+export type ContactStatus = "NEW" | "READ" | "ARCHIVED";
+export interface ContactMessageDto {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  subject: string;
+  body: string;
+  status: ContactStatus;
+  readAt: string | null;
+  createdAt: string;
+}
+export const contactStatusSchema = z.object({ status: z.enum(["NEW", "READ", "ARCHIVED"]) });
+export type ContactStatusInput = z.infer<typeof contactStatusSchema>;
+export const contactQuerySchema = searchSchema.extend({ status: z.enum(["NEW", "READ", "ARCHIVED"]).optional() });
+export type ContactQuery = z.infer<typeof contactQuerySchema>;

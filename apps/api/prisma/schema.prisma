@@ -79,6 +79,7 @@ model User {
   orders        Order[]
   payments      Payment[]
   invoices      Invoice[]
+  notifications Notification[]
 
   @@index([role])
   @@index([status])
@@ -696,4 +697,95 @@ model Invoice {
 
   @@index([userId, issuedAt(sort: Desc)])
   @@map("invoices")
+}
+
+/**
+ * ───────────── Phase 7: notifications, mail log, contact inbox ─────────────
+ */
+
+enum NotificationKind {
+  /// پرداخت (شارژ یا سفارش) توسط درگاه تأیید شد
+  PAYMENT_PAID
+  /// خرید با کیف پول انجام شد و دوره‌ها فعال شدند
+  ORDER_DELIVERED
+  /// نظر دانش‌آموز تأیید یا رد شد
+  REVIEW_DECIDED
+  /// استرداد سفارش (به کیف پول یا دستی)
+  REFUND
+  /// هدیهٔ خوش‌آمدگویی حساب
+  WELCOME_BONUS
+  /// پیام مدیریتی (همگانی یا برای شرکت‌کنندگان یک دوره)
+  ADMIN
+}
+
+/// اعلانِ درون‌سامانه‌ای کاربر
+model Notification {
+  id        String           @id @default(cuid(1)) @db.VarChar(26)
+  userId    String           @db.VarChar(26)
+  kind      NotificationKind
+  title     String           @db.VarChar(160)
+  body      String           @db.VarChar(1000)
+  /// مسیر درون‌بری برنامه (مثل /dashboard یا /me/invoices)
+  link      String?          @db.VarChar(300)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mailLogs MailLog[]
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+enum MailStatus {
+  /// در صف یا در انتظار تلاش دوباره
+  PENDING
+  /// فقط وقتی سرویس ارسال تأیید کند
+  SENT
+  FAILED
+}
+
+/// گزارش هر تلاش ارسال ایمیل — فقط وقتی سرویس تأیید کند SENT می‌شود
+model MailLog {
+  id             String        @id @default(cuid(1)) @db.VarChar(26)
+  notificationId String?       @db.VarChar(26)
+  notification   Notification? @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+  userId         String        @db.VarChar(26)
+  /// نشانی گیرنده — مهرشده با رمز میدانی
+  toEnc          String        @db.VarChar(600)
+  subject        String        @db.VarChar(200)
+  status         MailStatus    @default(PENDING)
+  attempts       Int           @default(0)
+  error          String?       @db.VarChar(200)
+  sentAt         DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @default(now()) @updatedAt
+
+  @@index([status, createdAt])
+  @@map("mail_log")
+}
+
+enum ContactStatus {
+  NEW
+  READ
+  ARCHIVED
+}
+
+/// پیام فرم «ارتباط با ما»
+model ContactMessage {
+  id        String        @id @default(cuid(1)) @db.VarChar(26)
+  name      String        @db.VarChar(80)
+  /// مهرشده با رمز میدانی؛ دست‌کم یکی از ایمیل یا موبایل لازم است
+  emailEnc  String?       @db.VarChar(600)
+  phoneEnc  String?       @db.VarChar(400)
+  subject   String        @db.VarChar(160)
+  body      String        @db.VarChar(4000)
+  status    ContactStatus @default(NEW)
+  readAt    DateTime?
+  ip        String?       @db.VarChar(64)
+  userAgent String?       @db.VarChar(300)
+  createdAt DateTime      @default(now())
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("contact_messages")
 }

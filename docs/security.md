@@ -126,3 +126,17 @@ Not in this phase: refunds *through the gateway's own API* are not implemented (
 | **External file links are staff-only data**: the public `FileDto` carries no URL; the detail route needs `content.read`; public downloads always go through the API route (which applies the enrolment rule for `RESTRICTED` files) | `library.service.ts`, `src/lib/library.ts` | `library.integration.test.ts` |
 | **Admin lists expose names, not identifiers of gateways**: `authority`/`gatewayOrderId` never appear in orders/payments lists; the overview returns aggregates only | `orders.service.ts`, `payments.service.ts` | `billing.integration.test.ts` |
 | **Audit trail is read-only through the API** and contains no secrets by construction (metadata is written explicitly per action) | `audit.controller.ts` | `audit` tests (Phase 1) |
+
+## Phase 7 — notifications, mail and contact inbox (implemented and tested)
+
+| Control | Where | Verified by |
+| --- | --- | --- |
+| **A mail is "SENT" only when the provider confirmed it**: every attempt is a `mail_logs` row; the console/mock providers are refused in production (`MAIL_PROVIDER=smtp`); a `SENT` row must carry `sentAt`, a `FAILED` row an `error`; retries are bounded (`MAIL_MAX_ATTEMPTS = 3`) and never turn a failure into a success | `notifications.service.ts`, migration CHECKs, `config/env.ts` | `notifications.integration.test.ts` |
+| **Delivery failures never block business flows**: hooks run after the money transaction committed; the e-mail is sent in the background and awaited on shutdown; a failing notification is logged, never thrown into a payment | `wallet.service.ts`, `orders.service.ts`, `payments.service.ts`, `learning.service.ts` | `notifications.integration.test.ts` |
+| **Recipients' addresses are sealed and masked**: `toEnc` is field-encrypted; the admin mail log returns `s***e@example.com` only; the full address never reaches the browser | `notifications.service.ts` (`maskEmail`) | `notifications.integration.test.ts` |
+| **E-mail content is escaped**: the template escapes title/body/link; links point only at our own web origin (`PUBLIC_WEB_URL` + in-app path) | `renderEmail`, `mail/templates.ts` | review |
+| **Broadcast is validated and audited**: staff with `notifications.manage` only; audience limited to ACTIVE students (optionally of one course); `link` must be an in-app path (`https://…`, `//…` → `400`); the audit row stores audience, course, recipient count and the e-mail flag | `notifications.controllers.ts`, `broadcastSchema` | `notifications.integration.test.ts` |
+| **Ownership**: lists and unread counts are scoped to the session user; marking read uses `updateMany({ id, userId })`, so a foreign id is a no-op | `notifications.service.ts` | `notifications.integration.test.ts` |
+| **Contact form is public but bounded**: Origin-checked CSRF, zod validation (one contact channel, body 10–4000), rate limited per IP (5 / hour), e-mail/phone sealed at rest and decrypted only for staff with `messages.manage`; every status change audited | `contact.service.ts`, `contactCreateSchema` | `notifications.integration.test.ts` |
+| **No secrets or OTPs in mail**: notification bodies are built server-side from amounts, titles and the staff's broadcast text; no credential ever flows through this module | review | review |
+

@@ -20,17 +20,18 @@ import { ApiError, api, apiPaged } from "../lib/api";
 import { useStore, type LibraryFile } from "../lib/store";
 import { useAuth } from "../lib/auth";
 import {
-  Avatar, IcBook, IcCap, IcChart, IcCheck, IcDownload, IcEdit, IcFile, IcLock,
+  Avatar, IcBell, IcBook, IcCap, IcChart, IcCheck, IcDownload, IcEdit, IcFile, IcLock,
   IcMsg, IcNews, IcOut, IcPlus, IcShield, IcTrash, IcUsers, IcX, Modal, Stars,
 } from "../lib/ui";
-import { AuditTab, EnrolmentsTab, FinanceTab, LicencesTab, OverviewTab, SettingsTab } from "./admin/Tabs";
+import { AuditTab, EnrolmentsTab, FinanceTab, LicencesTab, MessagesTab, NotificationsTab, OverviewTab, SettingsTab } from "./admin/Tabs";
 
-type Tab = "overview" | "users" | "courses" | "files" | "articles" | "reviews" | "enrolments" | "licences" | "finance" | "settings" | "audit" | "messages";
+type Tab = "overview" | "users" | "courses" | "files" | "articles" | "reviews" | "enrolments" | "licences" | "finance" | "settings" | "audit" | "messages" | "notifications";
 /** the permission a staff member needs to see a tab (the API re-checks every route) */
 const TAB_PERMISSION: Record<Tab, Permission> = {
   overview: "users.read", users: "users.read", courses: "content.read", files: "content.read", articles: "content.read",
   reviews: "reviews.moderate", enrolments: "enrollments.manage", licences: "licenses.manage", finance: "finance.read",
   settings: "settings.read", audit: "audit.read", messages: "messages.manage",
+  notifications: "notifications.manage",
 };
 
 const TABS: { id: Tab; label: string; ic: React.ReactNode }[] = [
@@ -46,6 +47,7 @@ const TABS: { id: Tab; label: string; ic: React.ReactNode }[] = [
   { id: "settings", label: "تنظیمات", ic: <IcChart className="h-5 w-5" /> },
   { id: "audit", label: "گزارش‌ها", ic: <IcNews className="h-5 w-5" /> },
   { id: "messages", label: "پیام‌ها", ic: <IcMsg className="h-5 w-5" /> },
+  { id: "notifications", label: "اطلاعیه‌ها", ic: <IcBell className="h-5 w-5" /> },
 ];
 
 const ROLE_LABEL: Record<Role, string> = { STUDENT: "دانش‌آموز", EDITOR: "ویرایشگر", ADMIN: "مدیر", SUPER_ADMIN: "مدیر ارشد" };
@@ -556,24 +558,9 @@ export default function Admin() {
           {tab === "finance" && <FinanceTab toast={toast} />}
           {tab === "settings" && <SettingsTab toast={toast} />}
           {tab === "audit" && <AuditTab />}
-
-          {tab === "messages" && (
-            <div className="space-y-3">
-              <h2 className="font-display text-2xl text-slate-100">صندوق پیام‌ها ({fa(state.messages.length)})</h2>
-              <p className="text-xs leading-6 text-slate-500">پیام‌های فرم تماس فعلاً فقط در همین مرورگر ذخیره می‌شوند (تا فاز ۷).</p>
-              {state.messages.map((m) => (
-                <div key={m.id} className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-black text-slate-100">{m.subject}</p>
-                    <p className="text-[11px] text-slate-600">{jDate(m.date)}</p>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">{m.name} — <span dir="ltr">{m.email}</span></p>
-                  <p className="mt-2 text-sm leading-7 text-slate-400">{m.body}</p>
-                </div>
-              ))}
-              {state.messages.length === 0 && <p className="rounded-xl border border-dashed border-slate-700 p-10 text-center text-slate-500">پیامی نیست.</p>}
-            </div>
-          )}
+          {/* ===== پیام‌ها / اعلان‌ها (فاز ۷) ===== */}
+          {tab === "messages" && <MessagesTab toast={toast} />}
+          {tab === "notifications" && <NotificationsTab courses={adminCourses} toast={toast} />}
         </div>
       </div>
 

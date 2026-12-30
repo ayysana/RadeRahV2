@@ -10,6 +10,7 @@ import type {
   PaymentStatus,
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
+import { NotificationsService, notifyQuietly, toman } from "../notifications/index.js";
 import { AppConfigService } from "../config/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
 import { PrismaService } from "../prisma/index.js";
@@ -87,6 +88,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     private readonly settings: SettingsService,
     private readonly rateLimit: RateLimitService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {
     const env = configSvc.env;
     this.webUrl = (
@@ -483,7 +485,15 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       });
       if (payment.orderId) {
         const order = await this.prisma.order.findUnique({ where: { id: payment.orderId } });
-        if (order) await this.orders.deliver(order);
+        // a purchase is announced once it is delivered ("order ready"); a top-up is announced here
+        if (order && (await this.orders.deliver(order))) await this.orders.notifyDelivered(order, true);
+      } else {
+        await notifyQuietly(this.notifications, this.log, "payment paid", payment.userId, {
+          kind: "PAYMENT_PAID",
+          title: "کیف پول شما شارژ شد",
+          body: `${toman(payment.amountToman)} تومان به موجودی کیف پول اضافه شد. صورت‌حساب در بخش «صورت‌حساب‌ها» قابل مشاهده است.`,
+          link: "/dashboard",
+        });
       }
     } else if (outcome === "failed") {
       this.audit.log({
@@ -581,6 +591,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       files,
       articlesPublished,
       articlesDraft,
+      newMessages,
+      failedMail,
     ] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.user.count({ where: { status: "SUSPENDED" } }),
@@ -600,6 +612,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.storedFile.count(),
       this.prisma.article.count({ where: { status: "PUBLISHED" } }),
       this.prisma.article.count({ where: { status: "DRAFT" } }),
+      this.prisma.contactMessage.count({ where: { status: "NEW" } }),
+      this.prisma.mailLog.count({ where: { status: "FAILED" } }),
     ]);
     return {
       users: { total: users, active: users - suspended, suspended, staff },
@@ -614,6 +628,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         invoices,
       },
       content: { files, articlesPublished, articlesDraft },
+      messages: { new: newMessages },
+      mail: { failed: failedMail },
     };
   }
 

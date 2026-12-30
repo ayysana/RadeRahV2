@@ -69,6 +69,7 @@ npm workspaces (`apps/api`, `packages/shared`) with one `package-lock.json`; eve
 | 4 | `storage` (global `StorageService`: s3 / memory drivers, keys, presigned links), `library` (files: upload, external links, downloads with enrolment rules; articles CMS) |
 | 5 | `billing` (`gateways.ts`: ZarinPal / IDPay adapters + fake gateway; `WalletService` ledger; `OrdersService` baskets, wallet payment, delivery; `PaymentsService` initiation, callback, settlement, reconciliation; `InvoiceService`)
 | 6 | `settings` gets its HTTP surface (`SettingsController`: public values, admin list, validated updates) and admin aggregates live in `BillingAdminController` (`/admin/stats`); no new module — the admin panel is a consumer of the existing admin routes |
+| 7 | `notifications` (`NotificationsService`: event hooks → rows, background mail with per-attempt delivery log and bounded retry job, staff broadcasts; `ContactService`: public contact inbox with sealed contact data). Imported by `billing` and `learning` for the hooks. |
 
 Frontend (Phase 2): the approved pages no longer read the catalogue from the JS bundle. `src/lib/catalog.tsx`
 (`CatalogProvider`) loads `GET /catalog` once per app load and exposes majors/courses plus tree helpers;

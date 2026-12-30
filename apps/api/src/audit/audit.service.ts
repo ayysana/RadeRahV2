@@ -72,6 +72,8 @@ export const AuditAction = {
 
   /* administration — Phase 6 */
   SETTINGS_UPDATED: "settings.updated",
+  NOTIFICATIONS_BROADCAST: "notifications.broadcast",
+  MESSAGE_STATUS_CHANGED: "contact.message_status_changed",
 } as const;
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
 

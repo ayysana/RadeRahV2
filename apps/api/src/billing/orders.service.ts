@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { ApiErrorCode } from "@raderah/shared";
 import type { OrderDto, OrderItemDto, OrderQuery, OrderRefundInput } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
+import { NotificationsService, notifyQuietly, toman } from "../notifications/index.js";
 import { ApiError, conflict, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
 import { PrismaService, type TransactionClient } from "../prisma/index.js";
 import type { Order, Prisma } from "../generated/prisma/client.js";
@@ -43,6 +44,7 @@ export class OrdersService {
     private readonly invoices: InvoiceService,
     private readonly learning: LearningService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private async buyer(userId: string): Promise<{ name: string; phoneEnc: string | null }> {
@@ -224,7 +226,8 @@ export class OrdersService {
         req,
       });
     }
-    await this.deliver(paid);
+    const complete = await this.deliver(paid);
+    if (invoice && complete) await this.notifyDelivered(paid, true);
     return toOrderDto(paid);
   }
 
@@ -260,17 +263,50 @@ export class OrdersService {
     });
   }
 
-  /** Enrols the learner in every course of a paid order; safe to repeat. */
-  async deliver(order: Pick<Order, "id" | "userId" | "items">): Promise<void> {
+  /** Enrols the learner in every course of a paid order; safe to repeat. True when all are active. */
+  async deliver(order: Pick<Order, "id" | "userId" | "items">): Promise<boolean> {
+    let active = 0;
     for (const item of orderItems(order.items)) {
       try {
         await this.learning.enrollFromOrder(order.userId, item.courseId, SYSTEM_REQ);
+        active += 1;
       } catch (e) {
         this.log.warn(
           `order ${order.id}: course ${item.courseId} not delivered yet — ${(e as Error).message}`,
         );
       }
     }
+    return active > 0 && active === orderItems(order.items).length;
+  }
+
+  /**
+   * One "your order is ready" per order: a fresh payment always notifies; the repair path
+   * (reconcile re-delivering a paid order) only notifies when none was sent since the payment.
+   */
+  async notifyDelivered(
+    order: Pick<Order, "id" | "userId" | "items" | "paidAt">,
+    fresh = false,
+  ): Promise<void> {
+    if (!fresh) {
+      const already = await this.prisma.notification.findFirst({
+        where: {
+          userId: order.userId,
+          kind: "ORDER_DELIVERED",
+          createdAt: { gte: order.paidAt ?? new Date(0) },
+        },
+        select: { id: true },
+      });
+      if (already) return;
+    }
+    const titles = orderItems(order.items)
+      .map((i) => i.title)
+      .join("، ");
+    await notifyQuietly(this.notifications, this.log, "order delivered", order.userId, {
+      kind: "ORDER_DELIVERED",
+      title: "سفارش شما آماده است",
+      body: `دسترسی به «${titles}» فعال شد. از پیشخوان یا بخش «یادگیری» شروع کن.`,
+      link: "/dashboard",
+    });
   }
 
   /** Unpaid orders past their TTL are closed by the reconciliation tick. */
@@ -286,7 +322,7 @@ export class OrdersService {
   async deliverPending(): Promise<number> {
     const recent = await this.prisma.order.findMany({
       where: { status: "PAID", paidAt: { gte: new Date(Date.now() - 7 * 86_400_000) } },
-      select: { id: true, userId: true, items: true },
+      select: { id: true, userId: true, items: true, paidAt: true },
     });
     let fixed = 0;
     for (const order of recent) {
@@ -299,8 +335,8 @@ export class OrdersService {
         },
       });
       if (active < items.length) {
-        await this.deliver(order);
         fixed += 1;
+        if (await this.deliver(order)) await this.notifyDelivered(order);
       }
     }
     return fixed;
@@ -387,6 +423,15 @@ export class OrdersService {
       entityId: orderId,
       metadata: { method: input.method, totalToman: existing.totalToman, note: input.note },
       req,
+    });
+    await notifyQuietly(this.notifications, this.log, "refund", existing.userId, {
+      kind: "REFUND",
+      title: "سفارش شما استرداد شد",
+      body:
+        input.method === "WALLET"
+          ? `${toman(existing.totalToman)} تومان به کیف پول شما برگشت داده شد. دسترسی به دوره‌های این سفارش پایان یافت.`
+          : `${toman(existing.totalToman)} تومان این سفارش از طریق بانک به شما برگشت داده شده است. دسترسی به دوره‌های این سفارش پایان یافت.`,
+      link: "/me/invoices",
     });
     return toOrderDto(await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } }));
   }

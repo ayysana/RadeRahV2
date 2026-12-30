@@ -118,6 +118,17 @@ Migration: `20261230120000_billing` (6 enums, 5 tables, 1 sequence, CHECK constr
 money path runs in one interactive transaction with `SELECT … FOR UPDATE` on the row it changes (wallet, order, payment);
 concurrent callbacks, reconcile ticks and manual checks therefore settle a payment exactly once.
 
+## 4e. Phase 7 — notifications, mail log, contact messages
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `notifications` | One row per (user, event). `kind` (`PAYMENT_PAID` \| `ORDER_DELIVERED` \| `REVIEW_DECIDED` \| `REFUND` \| `WELCOME_BONUS` \| `ADMIN`), `title` (160), `body` (1000), `link` (in-app path or null), `readAt` (null = unread). FK to users `CASCADE`; index `(userId, readAt)` for the unread badge and list. |
+| `mail_logs` | **One row per e-mail attempt** for a notification: `toEnc` (sealed recipient), `subject`, `status` (`PENDING` \| `SENT` \| `FAILED`), `attempts`, `error`, `sentAt`. CHECKs: a `SENT` row has `sentAt`, a `FAILED` row has an `error`. `SENT` is written only from the provider's confirmation. FK to notifications `ON DELETE SET NULL`, to users `CASCADE`; index `(status, updatedAt)` for the retry job. |
+| `contact_messages` | Public "ارتباط با ما" submissions: `name`, sealed `emailEnc` / `phoneEnc` (E.164; CHECK: at least one), `subject`, `body` (CHECK 10–4000), `status` (`NEW` \| `READ` \| `ARCHIVED`), `readAt`, `ip`, `userAgent`. |
+
+Migration: `20261230130000_notifications` (3 enums, 3 tables, CHECK constraints, FKs, indexes). No speculative tables:
+every column here is read by the notifications UI, the mail retry job or the inbox.
+
 ## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction

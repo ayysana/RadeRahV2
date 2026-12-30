@@ -43,6 +43,13 @@ reviews, enrolments, SpotPlayer licences, finance (orders, payments, refunds, wa
 typed settings (`SUPER_ADMIN` only) and the read-only audit log — each tab visible only to roles with
 the matching permission.
 
+Notifications and contact (Phase 7): learners get in-app notifications for real events (welcome bonus, a
+verified top-up, a delivered order, a refund, a review decision, staff broadcasts) with an unread bell in the
+header (`/#/notifications`, `/api/v1/me/notifications`); optional e-mail is logged per attempt and only ever
+`SENT` when the SMTP provider confirmed it, with bounded retries (`/api/v1/admin/mail`). Staff broadcast to all
+active students or one course's learners; the public "ارتباط با ما" form lands in the staff inbox
+(`/api/v1/contact`, `/api/v1/admin/messages`).
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

@@ -1,5 +1,29 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { AdminStatsDto, SettingItemDto, SpotLicenceDto } from "@raderah/shared";
+import type {
+  AdminNotificationDto,
+  AdminStatsDto,
+  BroadcastInput,
+  ContactMessageDto,
+  ContactStatus,
+  MailLogDto,
+  MailStatus,
+  NotificationKind,
+  SettingItemDto,
+  SpotLicenceDto,
+} from "@raderah/shared";
+import {
+  CONTACT_STATUS_LABEL,
+  MAIL_STATUS_LABEL,
+  MAIL_STATUS_TONE,
+  NOTIFICATION_LABEL,
+  NOTIFICATION_TONE,
+  adminNotifications,
+  broadcast,
+  contactMessages,
+  mailLog,
+  setContactStatus,
+} from "../../lib/notifications";
+import { relTime } from "../../lib/notifications";
 import { fa, jDate, money } from "../../lib/data";
 import { api, apiPaged, ApiError } from "../../lib/api";
 import { gatewayLabel, ORDER_LABEL, PAYMENT_LABEL, paymentTitle } from "../../lib/billing";
@@ -138,6 +162,8 @@ export function OverviewTab({ go, toast }: { go: (t: string) => void; toast: Toa
         {card("دوره‌های در انتظار انتشار", stats.courses.draft, "text-saff", "courses")}
         {card("فایل و مقاله", stats.content.files + stats.content.articlesPublished, "text-turq", "files")}
         {card("کارمندان", stats.users.staff, "text-slate-200")}
+        {card("پیام‌های خوانده‌نشده", stats.messages.new, stats.messages.new ? "text-saff" : "text-slate-300", "messages")}
+        {card("ایمیل‌های ناموفق", stats.mail.failed, stats.mail.failed ? "text-coral" : "text-slate-300", "notifications")}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -627,3 +653,231 @@ export function AuditTab() {
   );
 }
 
+
+/* ───────────── contact inbox (پیام‌ها) ───────────── */
+
+const CONTACT_TONE: Record<ContactStatus, string> = {
+  NEW: "bg-saff/12 text-saff",
+  READ: "bg-turq/12 text-turq",
+  ARCHIVED: "bg-slate-700 text-slate-300",
+};
+
+/** the public "ارتباط با ما" form lands here; staff read and triage the messages */
+export function MessagesTab({ toast }: { toast: Toast }) {
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const list = usePaged<ContactMessageDto>("admin/messages", { q: q || undefined, status: status || undefined });
+
+  const change = async (m: ContactMessageDto, next: ContactStatus) => {
+    try {
+      await setContactStatus(m.id, next);
+      list.reload();
+      toast(`وضعیت پیام به «${CONTACT_STATUS_LABEL[next]}» تغییر کرد.`, "ok");
+    } catch (e) {
+      toast((e as ApiError).message || "تغییر وضعیت ممکن نشد.", "err");
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-display text-2xl text-slate-100">صندوق پیام‌ها {list.meta ? `(${fa(list.meta.total)})` : ""}</h2>
+        <div className="flex flex-wrap gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در موضوع…" className="inp w-56" />
+          <Filter label="وضعیت" value={status} onChange={setStatus} options={[["", "همه"], ["NEW", "جدید"], ["READ", "خوانده‌شده"], ["ARCHIVED", "بایگانی"]]} />
+        </div>
+      </div>
+      <p className="rounded-xl border border-slate-800 bg-ink2/50 p-4 text-xs leading-6 text-slate-500">
+        پیام‌های فرم «ارتباط با ما» این‌جا می‌آیند. نشانی و شمارهٔ تماس رمزگذاری‌شده نگه داشته می‌شوند و فقط از همین صفحه خوانده می‌شوند؛ تغییر وضعیت در گزارش‌ها ثبت می‌شود.
+      </p>
+      <div className="space-y-3">
+        <State status={list.status} error={list.error}>
+          {list.items.length === 0 && <p className="rounded-xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-500">پیامی با این وضعیت نیست.</p>}
+          {list.items.map((m) => {
+            const open = openId === m.id;
+            return (
+              <article key={m.id} className={`rounded-xl border bg-ink2/70 p-5 ${m.status === "NEW" ? "border-saff/40" : "border-slate-800"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button onClick={() => setOpenId(open ? null : m.id)} className="cursor-pointer text-right">
+                    <p className="text-sm font-black text-slate-100">{m.subject}</p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {m.name} · {jDate(Date.parse(m.createdAt))} · {relTime(m.createdAt)}
+                    </p>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={CONTACT_TONE[m.status]}>{CONTACT_STATUS_LABEL[m.status]}</Badge>
+                    {m.status !== "READ" && <button onClick={() => change(m, "READ")} className="btn-ghost px-3 py-1 text-xs">خواندم</button>}
+                    {m.status !== "ARCHIVED" && <button onClick={() => change(m, "ARCHIVED")} className="btn-ghost px-3 py-1 text-xs">بایگانی</button>}
+                    {m.status === "ARCHIVED" && <button onClick={() => change(m, "NEW")} className="btn-ghost px-3 py-1 text-xs">بازگردانی به جدید</button>}
+                  </div>
+                </div>
+                {open && (
+                  <div className="mt-4 border-t border-slate-800 pt-4">
+                    <p className="text-xs text-slate-500">
+                      راه تماس: {m.email && <span dir="ltr">{m.email}</span>}
+                      {m.email && m.phone && " · "}
+                      {m.phone && <span dir="ltr">{m.phone}</span>}
+                      {!m.email && !m.phone && "—"}
+                    </p>
+                    <p className="mt-3 whitespace-pre-wrap text-sm leading-8 text-slate-300">{m.body}</p>
+                    {m.readAt && <p className="mt-3 text-[11px] text-slate-600">خوانده‌شده در {jDate(Date.parse(m.readAt))}</p>}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </State>
+        <Pager meta={list.meta} page={list.page} setPage={list.setPage} />
+      </div>
+    </div>
+  );
+}
+
+/* ───────────── notifications & mail log (اطلاعیه‌ها) ───────────── */
+
+export function NotificationsTab({ courses, toast }: { courses: Array<{ id: string; title: string }>; toast: Toast }) {
+  const [audience, setAudience] = useState<BroadcastInput["audience"]>("ALL_STUDENTS");
+  const [courseId, setCourseId] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [link, setLink] = useState("");
+  const [email, setEmail] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<{ recipients: number; emailed: boolean } | null>(null);
+  const [kind, setKind] = useState("");
+  const list = usePaged<AdminNotificationDto>("admin/notifications", { kind: kind || undefined });
+  const [mailStatus, setMailStatus] = useState("");
+  const mail = usePaged<MailLogDto>("admin/mail", { status: mailStatus || undefined });
+
+  const send = async () => {
+    if (sending) return;
+    setSending(true);
+    setResult(null);
+    try {
+      const res = await broadcast({
+        audience,
+        ...(audience === "ENROLLED" ? { courseId } : {}),
+        title: title.trim(),
+        body: body.trim(),
+        ...(link.trim() ? { link: link.trim() } : {}),
+        email,
+      });
+      setResult(res);
+      setTitle(""); setBody(""); setLink("");
+      list.reload();
+      mail.reload();
+      toast(`اطلاعیه برای ${fa(res.recipients)} دانش‌آموز ثبت شد${res.emailed ? "؛ ایمیل‌ها در پس‌زمینه ارسال می‌شوند" : ""}.`, "ok");
+    } catch (e) {
+      toast((e as ApiError).message || "ارسال اطلاعیه ممکن نشد.", "err");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+        <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
+          <h2 className="font-display text-xl text-slate-100">اطلاعیهٔ جدید</h2>
+          <p className="mt-2 text-xs leading-6 text-slate-500">برای همهٔ دانش‌آموزهای فعال، یا فقط دانش‌آموزهای یک دوره. اطلاعیه در «اعلان‌ها»ی هر دانش‌آموز می‌نشیند؛ ایمیل فقط برای کسانی که نشانی دارند و در صورت انتخاب شما ارسال می‌شود.</p>
+          <div className="mt-4 space-y-3">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">گیرندگان</span>
+              <select value={audience} onChange={(e) => setAudience(e.target.value as BroadcastInput["audience"])} className="inp cursor-pointer">
+                <option value="ALL_STUDENTS">همهٔ دانش‌آموزان فعال</option>
+                <option value="ENROLLED">دانش‌آموزان یک دوره</option>
+              </select>
+            </label>
+            {audience === "ENROLLED" && (
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-slate-400">دوره</span>
+                <select value={courseId} onChange={(e) => setCourseId(e.target.value)} className="inp cursor-pointer">
+                  <option value="">— انتخاب کن —</option>
+                  {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">عنوان</span>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} className="inp" maxLength={160} />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">متن</span>
+              <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} className="inp resize-none" maxLength={1000} />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">پیوند داخل سایت (اختیاری، مثل /courses)</span>
+              <input value={link} onChange={(e) => setLink(e.target.value)} className="inp" dir="ltr" placeholder="/learn" maxLength={300} />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} className="h-4 w-4 accent-turq" />
+              ایمیل هم ارسال شود (در پس‌زمینه؛ وضعیت هر ارسال در جدول پایین)
+            </label>
+            <button onClick={send} disabled={sending || title.trim().length < 3 || body.trim().length < 10 || (audience === "ENROLLED" && !courseId)} className="btn-saff disabled:opacity-40">
+              {sending ? "در حال ارسال…" : "ثبت اطلاعیه"}
+            </button>
+            {result && (
+              <p className="rounded-lg border border-turq/30 bg-turq/10 p-3 text-xs leading-6 text-turq">
+                ثبت شد برای {fa(result.recipients)} نفر{result.emailed ? " — ایمیل‌ها در حال ارسال‌اند" : ""}.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="overflow-x-auto rounded-xl border border-slate-800 bg-ink2/70">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+              <h3 className="font-bold text-slate-100">آخرین اعلان‌ها</h3>
+              <Filter label="نوع" value={kind} onChange={setKind} options={[["", "همه"], ...(["PAYMENT_PAID", "ORDER_DELIVERED", "REVIEW_DECIDED", "REFUND", "WELCOME_BONUS", "ADMIN"] as NotificationKind[]).map((k): [string, string] => [k, NOTIFICATION_LABEL[k]])]} />
+            </div>
+            <State status={list.status} error={list.error}>
+              <ul className="divide-y divide-slate-800/60">
+                {list.items.length === 0 && <li className="p-6 text-center text-sm text-slate-500">اعلانی نیست.</li>}
+                {list.items.map((n) => (
+                  <li key={n.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                    <span className="flex min-w-0 items-start gap-3">
+                      <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[9px] font-black ${NOTIFICATION_TONE[n.kind]}`}>{NOTIFICATION_LABEL[n.kind]}</span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold text-slate-200">{n.title}</span>
+                        <span className="block text-xs text-slate-500">{n.userName} · {relTime(n.createdAt)} {n.readAt ? "" : "· خوانده‌نشده"}{n.link ? ` · ${n.link}` : ""}</span>
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </State>
+            <Pager meta={list.meta} page={list.page} setPage={list.setPage} />
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-800 bg-ink2/70">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+              <h3 className="font-bold text-slate-100">گزارش ایمیل‌ها</h3>
+              <Filter label="وضعیت ایمیل" value={mailStatus} onChange={setMailStatus} options={[["", "همه"], ...(["PENDING", "SENT", "FAILED"] as MailStatus[]).map((s): [string, string] => [s, MAIL_STATUS_LABEL[s]])]} />
+            </div>
+            <p className="border-b border-slate-800 px-4 py-2 text-[11px] leading-5 text-slate-500">«ارسال شد» فقط وقتی ثبت می‌شود که سرویس ایمیل تأیید کرده باشد؛ ارسال ناموفق تا ۳ بار تکرار می‌شود.</p>
+            <table className="w-full min-w-[680px] text-sm">
+              <thead><Head cols={["زمان", "گیرنده", "موضوع", "وضعیت", "تلاش", "خطا"]} /></thead>
+              <State status={mail.status} error={mail.error}>
+                <tbody>
+                  {mail.items.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">رکوردی نیست.</td></tr>}
+                  {mail.items.map((m) => (
+                    <tr key={m.id} className="border-b border-slate-800/60">
+                      <td className={`${th} whitespace-nowrap text-xs`}>{relTime(m.createdAt)}</td>
+                      <td className={`${th} text-xs`} dir="ltr">{m.to}</td>
+                      <td className={`${th} max-w-[260px] truncate text-xs text-slate-300`}>{m.subject}</td>
+                      <td className={th}><Badge tone={MAIL_STATUS_TONE[m.status]}>{MAIL_STATUS_LABEL[m.status]}</Badge></td>
+                      <td className={`${th} text-xs`}>{fa(m.attempts)}</td>
+                      <td className={`${th} max-w-[240px] truncate text-[11px] text-slate-500`} title={m.error ?? ""}>{m.error ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </State>
+            </table>
+            <Pager meta={mail.meta} page={mail.page} setPage={mail.setPage} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

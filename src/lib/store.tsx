@@ -39,14 +39,6 @@ export interface User {
   enrolled: string[]; /* courseId[] — ثبت‌نام‌های فعّال از سرور */
   joined: number;
 }
-export interface ContactMsg {
-  id: string;
-  name: string;
-  email: string;
-  subject: string;
-  body: string;
-  date: number;
-}
 export interface LibraryFile extends EduFile {
   visibility?: "PUBLIC" | "RESTRICTED";
   courseId?: string;
@@ -61,22 +53,14 @@ interface State {
   /* فایل‌ها و مقالات از سرور می‌آیند (GET /files, GET /articles) */
   files: LibraryFile[];
   articles: Article[];
-  /* پیام‌های فرم تماس: محلی تا فاز ۷ */
-  messages: ContactMsg[];
 }
 
 /* ================= بذر داده ================= */
-const NOW = Date.now();
 
 /* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند */
 const LEGACY_DEMO_IDS = new Set(["u-admin", "u-demo", "u-3", "u-4"]);
 
-const seedMessages: ContactMsg[] = [
-  { id: uid(), name: "رضا قاسمی", email: "reza@gmail.com", subject: "سؤال دربارهٔ دوره‌های خودرو", body: "سلام، دورهٔ سیستم پیشران خودرو روی چه ساعتی از روز برگزار می‌شود؟", date: NOW - 1 * 864e5 },
-  { id: uid(), name: "مینا اسکندری", email: "mina@yahoo.com", subject: "همکاری آموزشی", body: "سلام، مدرس مهندسی برق هستم؛ برای ارائهٔ دوره از چه مسیری همکاری کنیم؟", date: NOW - 3 * 864e5 },
-];
-
-const seedState = (): State => ({ users: [], files: [], articles: [], messages: seedMessages });
+const seedState = (): State => ({ users: [], files: [], articles: [] });
 
 const LS_KEY = "raderah:v2";
 /* فقط کیف پول/تاریخچهٔ حساب‌های واقعیِ همین مرورگر در localStorage می‌ماند (تا فاز ۵) */
@@ -88,8 +72,7 @@ const load = (): State => {
       const users = (Array.isArray(s.users) ? s.users : []).filter(
         (u) => !LEGACY_DEMO_IDS.has(u.id) && typeof u.id === "string",
       );
-      const messages = Array.isArray(s.messages) ? s.messages : [];
-      return { users, files: [], articles: [], messages } as State;
+      return { users, files: [], articles: [] } as State;
     }
   } catch {
     /* داده خراب — بذر دوباره */
@@ -160,6 +143,9 @@ interface Ctx {
   topup: (amountToman: number) => Promise<string | null>;
   createOrder: (courseIds: string[]) => Promise<{ order: OrderDto; reused: boolean } | string>;
   payWithWallet: (orderId: string) => Promise<OrderDto | string>;
+  /* اعلان‌ها (فاز ۷): شمار خوانده‌نشده‌ها برای زنگ هدر؛ فقط حساب دانش‌آموزی */
+  unread: number;
+  refreshUnread: () => Promise<void>;
   /* کتابخانهٔ فایل‌ها و مقالات (سرور) */
   libraryStatus: "idle" | "loading" | "ready" | "error";
   libraryError: string | null;
@@ -168,7 +154,6 @@ interface Ctx {
   delFile: (id: string) => Promise<string | null>;
   saveArticle: (a: Article, extra?: Partial<ArticleUpsertInput>) => Promise<string | null>;
   delArticle: (id: string) => Promise<string | null>;
-  sendMsg: (m: Omit<ContactMsg, "id" | "date">) => void;
   resetDemo: () => void;
 }
 
@@ -190,6 +175,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [myReviews, setMyReviews] = useState<ReviewDto[]>([]);
   const [wallet, setWallet] = useState<WalletDto | null>(null);
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfigDto | null>(null);
+  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     try {
@@ -270,6 +256,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch { /* آفلاین: آخرین موجودی می‌ماند */ }
   };
 
+  /* زنگ هدر: شمار اعلان‌های خوانده‌نشده (نمی‌تواند پنجره را ببندد) */
+  const refreshUnread = async () => {
+    if (!principal || isStaff(principal)) { setUnread(0); return; }
+    try {
+      setUnread((await api<{ unread: number }>("me/notifications/unread-count")).unread);
+    } catch { /* آفلاین: آخرین شمار می‌ماند */ }
+  };
+
   const topup = async (amountToman: number) => {
     try {
       const res = await api<PaymentInitiatedDto>("payments", { method: "POST", body: { purpose: "WALLET_TOPUP", amountToman } });
@@ -307,6 +301,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void refreshEnrollments();
     void refreshReviews();
     void refreshWallet();
+    void refreshUnread();
     // public payment settings (which gateway, if any, is active here)
     api<PaymentConfigDto>("payments/config").then(setPaymentConfig).catch(() => setPaymentConfig(null));
   }, [principal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -407,6 +402,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     wallet,
     paymentConfig,
     refreshWallet,
+    unread,
+    refreshUnread,
     topup,
     createOrder,
     payWithWallet,
@@ -463,11 +460,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         return errText(e, "حذف مقاله ممکن نشد.");
       }
-    },
-
-    sendMsg: (m) => {
-      setState((s) => ({ ...s, messages: [{ ...m, id: uid(), date: Date.now() }, ...s.messages] }));
-      toast("پیامت رسید! تیم پشتیبانی به‌زودی جواب می‌ده. 📨");
     },
 
     resetDemo: () => {

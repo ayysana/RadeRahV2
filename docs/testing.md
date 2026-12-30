@@ -148,6 +148,18 @@ detail; the course is active afterwards. Bug found in the browser and fixed: the
 | Staff-only file detail with the external link (anonymous `401`, student `403`, editor `200`, `404`) and the public DTO without it | `library.integration.test.ts` | integration |
 
 Run locally in this environment: API **140 tests / 17 suites**, web **17 tests / 4 suites**, all passing.
+
+## Phase 7 — notifications, mail log and contact inbox
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| Welcome-bonus notification once (sign-up, re-open, explicit grant) · per-user lists · unread badge · mark-read is owner-only and idempotent · read-all · anonymous `401` · malformed query `400` | `apps/api/src/notifications/notifications.integration.test.ts` (8) | integration (HTTP + PostgreSQL + Redis) |
+| Event hooks: verified fake-gateway top-up → `PAYMENT_PAID` (a repeated check announces nothing), wallet purchase → `ORDER_DELIVERED` once (also through the reconciliation repair and `deliverPending`), refund → `REFUND` (method, no staff note leaked), review approve/reject → `REVIEW_DECIDED` with the reason; failed/cancelled payments announce nothing; a learner without an e-mail address gets rows but no mail | idem | integration |
+| Mail log: FAILED stored honestly (`error`, no `sentAt`), not retried before due, retried after backdating (throwing provider logged the same way), SENT only after the provider confirmed, SENT rows never retried, exhausted rows stay FAILED; admin list masked, RBAC (`EDITOR` `403`, student `403`, anonymous `401`) | idem | integration |
+| Broadcast: every ACTIVE student (suspended excluded), one course's learners, audited with recipient count, background e-mail only to users with an address (each attempt logged), validation (missing `courseId`, external link, short text, bad audience), RBAC | idem | integration |
+| Contact: public submit → sealed at rest (e-mail lower-cased, phone → E.164), per-IP rate limit (`429` + `Retry-After` seconds), validation, staff inbox incl. `EDITOR`, audited status changes, `404` / `400` | idem | integration |
+
+Run locally in this environment: API **148 tests / 18 suites**, web **17 tests / 4 suites**, all passing (serial run with `--runInBand`; a parallel run passes as well).
 CSS check: 790 preview rules preserved, 66 utility classes added.
 
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).

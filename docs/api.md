@@ -239,6 +239,27 @@ Gateways (contracts in `billing/gateways.ts`): **ZarinPal v4** (`/pg/v4/payment/
 = paid, `10` = waiting for the bank → stays open). `PAYMENT_PROVIDER=fake` is a clearly fake gateway for development/tests
 whose "bank page" (`/#/pay/fake`) ends in `GET /payments/fake/:authority/pay|cancel` → the real callback pipeline.
 
+## Phase 7 — notifications, mail log and contact inbox
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/contact` | public (CSRF: Origin header) | The "ارتباط با ما" form: `{ name, email?, phone?, subject, body }` — at least one of e-mail / phone, Persian digits accepted. Rate limited per IP (5 / hour → `429` with `details.retryAfterSeconds`). Answers `{ accepted: true }` only after the row is stored. |
+| `GET` | `/me/notifications?page&pageSize&unreadOnly` | STUDENT | Own notifications, newest first (`NotificationDto`: `kind`, `title`, `body`, `link`, `readAt`, `createdAt`). |
+| `GET` | `/me/notifications/unread-count` | STUDENT | `{ unread }` — the header badge (polled every 60 s / on navigation). |
+| `POST` | `/me/notifications/:id/read` · `POST /me/notifications/read-all` | STUDENT | Only the owner's rows change: `{ read: boolean }` / `{ count }`. An unknown or foreign id changes nothing. |
+| `GET` | `/admin/notifications?page&pageSize&kind` | `notifications.manage` | Every notification with `userId` + `userName`. |
+| `POST` | `/admin/notifications` | `notifications.manage` | Broadcast `{ audience: ALL_STUDENTS | ENROLLED, courseId (ENROLLED), title, body, link? (in-app path only), email? }` → `{ recipients, emailed }`. Rows are written in chunks; e-mail is sent in the background. Audited (`notifications.broadcast` with audience, course, recipient count). |
+| `GET` | `/admin/mail?page&pageSize&status` | `notifications.manage` | Delivery log: one row **per e-mail attempt** with the provider's verdict (`SENT` only when confirmed), `attempts`, `error`, `sentAt`; the recipient is always masked. |
+| `GET` | `/admin/messages?page&pageSize&status&q` · `PATCH /admin/messages/:id` | `messages.manage` | Contact inbox (status `NEW` \| `READ` \| `ARCHIVED`; PATCH `{ status }` audited as `contact.message_status_changed`). |
+
+Notifications are produced by business events, never by the client: welcome bonus (`WELCOME_BONUS`), a settled
+gateway top-up (`PAYMENT_PAID`), a delivered order (`ORDER_DELIVERED`, once per order — the reconciliation repair
+only announces when nothing was sent since the payment), a refund (`REFUND`, with the method), a review decision
+(`REVIEW_DECIDED`, with the reason when rejected) and staff broadcasts (`ADMIN`). The row is stored in the request;
+the e-mail goes out in the background and is logged by `sendFor`. Undelivered mail is retried every 5 minutes up to
+`MAIL_MAX_ATTEMPTS = 3` (rows younger than 2 minutes are left alone). A notification failure never breaks the
+payment or moderation it belongs to.
+
 ## Module map (filled in per phase)
 
 - Phase 0: `config`, `prisma`, `settings`, `health`, `logging`, `common`.
@@ -247,3 +268,5 @@ whose "bank page" (`/#/pay/fake`) ends in `GET /payments/fake/:authority/pay|can
 - Phase 3: `spotplayer` (panel provider + mock, licence lifecycle, web-player cookie sync, licence administration).
 - Phase 4: `storage` (S3 / memory object storage port), `library` (files, downloads with enrolment rules, articles CMS).
 - Phase 5: `billing` (`gateways.ts` providers, `WalletService` ledger, `OrdersService` baskets + delivery, `PaymentsService` initiation / callback / settlement / reconciliation, `InvoiceService`).
+- Phase 6: `settings` gets its HTTP surface; admin aggregates in `BillingAdminController`.
+- Phase 7: `notifications` (`NotificationsService`: rows, background mail with delivery log + retry job, broadcasts; `ContactService`: public inbox). `BillingModule` and `LearningModule` import it for their event hooks.

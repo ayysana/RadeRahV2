@@ -98,8 +98,8 @@ export class MockMailProvider implements MailProvider {
 }
 
 /**
- * E-mail delivery abstraction (SMTP). Production refuses console/mock. Delivery logs, retries and
- * templates live in the notifications module (Phase 7).
+ * E-mail delivery abstraction (SMTP). Production refuses console/mock. Delivery logs and retries
+ * live in the notifications module (Phase 7); templates in ./templates.ts.
  */
 @Injectable()
 export class MailService {

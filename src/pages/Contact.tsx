@@ -1,29 +1,50 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CONTACT_INFO, FAQS, fa } from "../lib/data";
 import { useStore } from "../lib/store";
+import { ApiError } from "../lib/api";
+import { submitContact } from "../lib/notifications";
 import {
   IcCheck, IcChev, IcClock, IcMail, IcPhone, IcPin, IcSend, Reveal, SectionHead,
 } from "../lib/ui";
 
 export default function Contact() {
-  const { sendMsg } = useStore();
+  const { user } = useStore();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const submit = () => {
+  // a signed-in learner starts with their own name and address
+  useEffect(() => {
+    if (user) {
+      setName((n) => n || user.name);
+      setEmail((e) => e || (user.email ?? ""));
+    }
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* فرم تماس واقعاً به سرور می‌رود (POST /contact)؛ موفق یعنی سرور پیام را پذیرفته */
+  const submit = async () => {
+    if (sending) return;
     if (name.trim().length < 3) return setErr("اسمت را کامل بنویس.");
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setErr("ایمیل معتبر نیست.");
     if (subject.trim().length < 3) return setErr("موضوع پیام را بنویس.");
     if (body.trim().length < 10) return setErr("پیام کمی کوتاه است؛ بیشتر توضیح بده.");
     setErr("");
-    sendMsg({ name: name.trim(), email: email.trim(), subject: subject.trim(), body: body.trim() });
-    setSent(true);
-    setName(""); setEmail(""); setSubject(""); setBody("");
+    setSending(true);
+    try {
+      await submitContact({ name: name.trim(), email: email.trim(), subject: subject.trim(), body: body.trim() });
+      setSent(true);
+      setName(""); setEmail(""); setSubject(""); setBody("");
+    } catch (e) {
+      setSent(false);
+      setErr((e as ApiError).message || "ارسال پیام ممکن نشد؛ دوباره تلاش کن.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -77,8 +98,8 @@ export default function Contact() {
                   <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} className="inp resize-none" placeholder="هرچه می‌خواهی بگو…" />
                 </label>
               </div>
-              <button onClick={submit} className="btn-saff mt-6 px-8 py-3">
-                ارسال پیام
+              <button onClick={submit} disabled={sending} className="btn-saff mt-6 px-8 py-3 disabled:cursor-wait disabled:opacity-60">
+                {sending ? "در حال ارسال…" : "ارسال پیام"}
                 <IcSend className="h-5 w-5 -scale-x-100" />
               </button>
             </div>

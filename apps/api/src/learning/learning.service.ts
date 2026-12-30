@@ -13,6 +13,7 @@ import {
   type ReviewUpsertInput,
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
+import { NotificationsService, notifyQuietly } from "../notifications/index.js";
 import { toItemDto, toCourseDto, toReviewDto } from "../catalog/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
 import { PrismaService } from "../prisma/index.js";
@@ -40,6 +41,7 @@ export class LearningService {
     private readonly audit: AuditService,
     private readonly rateLimit: RateLimitService,
     private readonly licences: LicencesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private readonly logger = new Logger(LearningService.name);
@@ -507,7 +509,7 @@ export class LearningService {
   ): Promise<ReviewDto> {
     const review = await this.prisma.review.findUnique({
       where: { id },
-      include: { user: { select: { fullName: true } } },
+      include: { user: { select: { fullName: true } }, course: { select: { title: true } } },
     });
     if (!review) throw notFound("نظر");
     if (status === "REJECTED" && !reason?.trim()) throw invalid("دلیل رد نظر را بنویس.");
@@ -522,6 +524,22 @@ export class LearningService {
       include: { user: { select: { fullName: true } } },
     });
     this.log(AuditAction.REVIEW_MODERATED, actor, "review", id, { courseId: review.courseId, status }, req);
+    await notifyQuietly(this.notifications, this.logger, "review decided", review.userId, {
+      kind: "REVIEW_DECIDED",
+      title:
+        status === "APPROVED"
+          ? "نظر شما تأیید شد"
+          : status === "REJECTED"
+            ? "نظر شما تأیید نشد"
+            : "نظر شما در دست بررسی است",
+      body:
+        status === "APPROVED"
+          ? `نظر شما دربارهٔ «${review.course.title}» تأیید و در صفحهٔ دوره منتشر شد. ممنون!`
+          : status === "REJECTED"
+            ? `نظر شما دربارهٔ «${review.course.title}» تأیید نشد. دلیل: ${reason!.trim()}`
+            : `نظر شما دربارهٔ «${review.course.title}» دوباره در دست بررسی است.`,
+      link: "/dashboard",
+    });
     return toReviewDto(updated, updated.user.fullName);
   }
 

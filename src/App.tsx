@@ -16,6 +16,7 @@ import Checkout from "./pages/Checkout";
 import PayResult from "./pages/PayResult";
 import FakePay from "./pages/FakePay";
 import { InvoiceDetail, Invoices } from "./pages/Invoices";
+import Notifications from "./pages/Notifications";
 import Admin from "./pages/Admin";
 import Watch from "./pages/Watch";
 
@@ -57,6 +58,8 @@ export default function App() {
             <Route path="/checkout" element={<Checkout />} />
             <Route path="/pay/result" element={<PayResult />} />
             <Route path="/pay/fake" element={<FakePay />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/notifications" element={<Notifications />} />
             <Route path="/me/invoices" element={<Invoices />} />
             <Route path="/me/invoices/:id" element={<InvoiceDetail />} />
             <Route path="/admin" element={<Admin />} />

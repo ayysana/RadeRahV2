@@ -20,6 +20,7 @@ import { SpotPlayerModule } from "./spotplayer/index.js";
 import { StorageModule } from "./storage/index.js";
 import { LibraryModule } from "./library/index.js";
 import { BillingModule } from "./billing/index.js";
+import { NotificationsModule } from "./notifications/index.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
@@ -47,6 +48,7 @@ import { BillingModule } from "./billing/index.js";
     StorageModule,
     LibraryModule,
     BillingModule,
+    NotificationsModule,
     HealthModule,
   ],
   providers: [

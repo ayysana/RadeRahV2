@@ -66,6 +66,7 @@ export const IcTrend = (p: IP) => <S {...p}><path d="M3.5 17.5l5.5-5.5 3.5 3.5 7
 export const IcEye = (p: IP) => <S {...p}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></S>;
 export const IcCard = (p: IP) => <S {...p}><rect x="2.5" y="5.5" width="19" height="13" rx="2.5" /><path d="M2.5 10h19M6.5 14.5h4" /></S>;
 export const IcMsg = (p: IP) => <S {...p}><path d="M21 11.5a8.5 8.5 0 01-12.4 7.6L3 20.5l1.4-5.6A8.5 8.5 0 1121 11.5z" /></S>;
+export const IcBell = (p: IP) => <S {...p}><path d="M12 4a6 6 0 00-6 6v3.5l-1.8 3.3h15.6L18 13.5V10a6 6 0 00-6-6z" /><path d="M10 19.2a2 2 0 004 0" /></S>;
 export const IcChip = (p: IP) => <S {...p}><rect x="7" y="7" width="10" height="10" rx="2" /><rect x="10.2" y="10.2" width="3.6" height="3.6" rx="0.8" /><path d="M9.5 7V4M14.5 7V4M9.5 20v-3M14.5 20v-3M7 9.5H4M7 14.5H4M20 9.5h-3M20 14.5h-3" /></S>;
 export const IcBolt = (p: IP) => <S {...p}><path d="M13 2.5L5 13.5h5.5L9.5 21.5l8-11h-5.5z" /></S>;
 export const IcCog = (p: IP) => <S {...p}><path d="M14.5 6.5a4.2 4.2 0 00-5.7 4.9L3 17.2V21h3.8l5.8-5.8a4.2 4.2 0 004.9-5.7l-2.9 2.9-2.5-.7-.7-2.5z" /></S>;
