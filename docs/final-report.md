@@ -112,6 +112,44 @@ signed link → delete → bucket check) · development seed idempotent (exactly
 seed creates **0 accounts** · **10/10 E2E journeys on React 19** · web-image-checks `http` + `tls` ·
 compose dev+prod on v2.29.7–v2.39.4.
 
+### 4.3 The one remaining red after the merge — api-tests "Unit + integration tests"
+
+Runs [`52744682156`](https://github.com/ayysana/RadeRahV2/actions/runs/52744682156) (work branch,
+`343e770`) and [`52744638105`](https://github.com/ayysana/RadeRahV2/actions/runs/52744638105)
+(main merge, `b5ce04c`): **7 of 8 jobs green** — Garage starts and answers in 3 s (was the constant
+67 s failure), the TLS template check and the compose validation pass, e2e, web-tests, build,
+static, lockfile, audit all green. One step failed: `api-tests` → "Unit + integration tests
+(coverage)" after 26 s.
+
+Root cause: that step had **never executed on GitHub before** (every earlier run was skipped
+behind the Garage failure). Jest runs two parallel workers in CI (`maxWorkers: 2`), and every
+suite gives itself a clean database by truncating *every* table
+(`test/app.helper.ts` → `createTestAppWithDb`). Sequentially that is safe; in parallel, one
+worker's truncate/reseed races against the other's inserts — reproduced locally with the exact CI
+invocation: 6 suites / 53 tests failed with `Unique constraint failed (articles_pkey,
+categories_pkey)` and PostgreSQL `deadlock detected (40P01)`, plus one rate-limit test polluted
+by another worker's Redis counters. (Local runs had always been single-worker — `--runInBand`, or
+`50%` of this machine's cores — and the step had simply never run on GitHub.)
+
+Fix: `apps/api/test/worker-isolation.ts` (jest `setupFiles`, runs in every worker before its first
+test file): each worker gets its own PostgreSQL database `<template>_w<workerId>` cloned from the
+already-migrated template named by `DATABASE_URL` (recreated when its migration history no longer
+matches the template's), and its own Redis logical database (index 2/3/…, flushed before each test
+file); `DATABASE_URL`/`REDIS_URL` are rewritten in that worker's environment only. Suites within a
+worker still run sequentially, so the per-suite truncate stays correct. Nothing about the tests
+themselves changed — still the real application graph against real PostgreSQL, real Redis and
+(via the storage smoke) the real Garage. Outside jest or with a non-PostgreSQL URL nothing is
+rewritten.
+
+Verified locally against CI's exact service versions (PostgreSQL 18.7, Redis 7.4.12, Garage 2.6.0):
+`CI=true npm test -w @raderah/api -- --coverage` — the exact CI invocation with 2 parallel workers
+— **167/167 tests, four consecutive runs**; `raderah_test_w1`/`_w2` appear in the cluster as
+expected; and the whole api-tests chain re-validated on PG 18: migrate ✓, drift "No difference
+detected" ✓, storage smoke against real Garage ✓ (put → get → signed link → delete → bucket
+check), development seed idempotent (exactly one student after double-seed) ✓, production seed
+creates **0 accounts** ✓. E2E 10/10 on PG 18 + Redis 7.4, web tests 23/23, typecheck, lint,
+format, web + API production builds — all green.
+
 ### Publishing the remaining commits
 
 `raderah-work-branch-ci-fixes.bundle` (delivered with this report) carries the whole branch, tip
