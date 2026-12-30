@@ -62,12 +62,16 @@ const toFileDto = (f: StoredFile): FileDto => ({
 const WORDS_PER_MINUTE = 180;
 export const readingMinutesOf = (text: string): number =>
   Math.max(1, Math.round(text.split(/\s+/).filter(Boolean).length / WORDS_PER_MINUTE));
+export const wordCountOf = (text: string): number => text.split(/\s+/).filter(Boolean).length;
 
-const toArticleDto = (a: Article, withBody = true): ArticleDto => ({
+/** a row as the list selects it (body optional: lists never transfer the up-to-200 KB body) */
+type ArticleRow = Omit<Article, "body"> & { body?: string | null };
+
+const toArticleDto = (a: ArticleRow, withBody = true): ArticleDto => ({
   id: a.id,
   title: a.title,
   intro: a.intro,
-  body: withBody ? a.body : "",
+  body: withBody ? (a.body ?? "") : "",
   category: a.category,
   kicker: a.kicker,
   cover: a.cover,
@@ -84,8 +88,9 @@ const toArticleDto = (a: Article, withBody = true): ArticleDto => ({
   sortOrder: a.sortOrder,
   status: a.status,
   viewCount: a.viewCount,
-  readingMinutes: readingMinutesOf(a.body),
-  wordCount: a.body.split(/\s+/).filter(Boolean).length,
+  // computed once at write time and stored: the list used to load every full body just for this
+  readingMinutes: a.readingMinutes,
+  wordCount: a.wordCount,
 });
 
 /**
@@ -256,7 +261,35 @@ export class LibraryService {
   }
 
   // ---------- articles ----------
-  async listArticles(query: ArticleQuery, includeUnpublished = false, withBody = false): Promise<{ items: ArticleDto[]; meta: PageMeta }> {
+  /** the list never transfers the body (up to 200 KB per article): stats are stored columns */
+  private static readonly ARTICLE_LIST_SELECT = {
+    id: true,
+    title: true,
+    intro: true,
+    category: true,
+    kicker: true,
+    cover: true,
+    coverSmall: true,
+    coverAlt: true,
+    coverCaption: true,
+    author: true,
+    authorRole: true,
+    publishedAt: true,
+    tags: true,
+    widget: true,
+    schematic: true,
+    relatedId: true,
+    sortOrder: true,
+    status: true,
+    viewCount: true,
+    readingMinutes: true,
+    wordCount: true,
+    createdAt: true,
+    updatedAt: true,
+    createdBy: true,
+  } as const;
+
+  async listArticles(query: ArticleQuery, includeUnpublished = false): Promise<{ items: ArticleDto[]; meta: PageMeta }> {
     const where: Prisma.ArticleWhereInput = {};
     if (!includeUnpublished) where.status = "PUBLISHED";
     else if (query.status) where.status = query.status;
@@ -265,9 +298,15 @@ export class LibraryService {
     const { skip, take } = skipTake(query.page, query.pageSize);
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.article.count({ where }),
-      this.prisma.article.findMany({ where, skip, take, orderBy: [{ sortOrder: "asc" }, { publishedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }] }),
+      this.prisma.article.findMany({
+        where,
+        skip,
+        take,
+        orderBy: [{ sortOrder: "asc" }, { publishedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+        select: LibraryService.ARTICLE_LIST_SELECT,
+      }),
     ]);
-    return { items: rows.map((a) => toArticleDto(a, withBody)), meta: pageMeta(total, query.page, query.pageSize) };
+    return { items: rows.map((a) => toArticleDto(a, false)), meta: pageMeta(total, query.page, query.pageSize) };
   }
 
   async article(id: string, includeUnpublished: boolean): Promise<ArticleDto | null> {
@@ -292,18 +331,23 @@ export class LibraryService {
     }
     const status = input.status ?? "DRAFT";
     const publishedAt = status === "PUBLISHED" ? new Date() : undefined;
+    // reading stats travel with the body (a PATCH without one keeps the stored numbers)
+    const stats =
+      input.body === undefined
+        ? {}
+        : { readingMinutes: readingMinutesOf(input.body), wordCount: wordCountOf(input.body) };
     if (id) {
       const existing = await this.prisma.article.findUnique({ where: { id } });
       if (!existing) throw notFound("مقاله");
       const row = await this.prisma.article.update({
         where: { id },
-        data: { ...data, publishedAt: existing.publishedAt ?? publishedAt ?? null },
+        data: { ...data, ...stats, publishedAt: existing.publishedAt ?? publishedAt ?? null },
       });
       this.log(AuditAction.ARTICLE_UPDATED, actor, "article", id, { fields: Object.keys(data), status: row.status }, req);
       return toArticleDto(row);
     }
     const created = await this.prisma.article
-      .create({ data: { ...data, id: input.id, status, publishedAt, createdBy: actor.userId } })
+      .create({ data: { ...data, ...stats, id: input.id, status, publishedAt, createdBy: actor.userId } })
       .catch((e: unknown) => {
         if (typeof e === "object" && e && "code" in e && (e as { code?: string }).code === "P2002") throw conflict("مقاله‌ای با این نشانی وجود دارد.");
         throw e;

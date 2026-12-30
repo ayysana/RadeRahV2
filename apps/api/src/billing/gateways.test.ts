@@ -98,10 +98,13 @@ describe("ZarinpalProvider (v4 REST)", () => {
     expect(await provider.verify(VERIFY)).toEqual({ outcome: "PAID", reference: "123456789" });
     const [url, init] = lastCall(fetchMock);
     expect(url).toBe("https://payment.zarinpal.com/pg/v4/payment/verify.json");
+    // currency IRT repeats the unit the request was made in: the verify amount must be read as
+    // toman too (without it the panel default interprets the amount as rial → a 10× mismatch)
     expect(JSON.parse(init.body as string)).toEqual({
       merchant_id: "m-1",
       authority: "AUTH123",
       amount: 150_000,
+      currency: "IRT",
     });
 
     fetchMock.mockResolvedValue(

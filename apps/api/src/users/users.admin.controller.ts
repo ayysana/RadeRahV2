@@ -56,11 +56,34 @@ export class UsersAdminController {
     if (body.role && body.role !== user.role)
       user = await this.users.changeRole(actor, params.id, body.role, info);
     if (body.status && body.status !== user.status) {
+      const wasSuspended = user.status === "SUSPENDED";
       user = await this.users.changeStatus(actor, params.id, body.status, info);
       // a suspended account must not keep playing: block its SpotPlayer licences too
-      if (body.status === "SUSPENDED")
+      if (body.status === "SUSPENDED") {
         await this.licences.revokeAllForUser(params.id, actor, info, "account suspended");
+      } else if (wasSuspended && body.status === "ACTIVE") {
+        // un-suspending gives back what the suspension took — a paying learner's licences must
+        // not stay dead until someone restores each one by hand (each restore is audited per licence)
+        await this.licences.restoreAllForUser(params.id, actor, info);
+      }
     }
+    return ok(this.users.toListItem(user));
+  }
+
+  /** Erases the person's personal data (irreversible) — the data-removal path (docs/security.md). */
+  @HttpCode(200)
+  @Post(":id/anonymize")
+  @RequirePermission("users.manage")
+  async anonymize(
+    @Param(zodPipe(idParamsSchema)) params: { id: string },
+    @CurrentUser() actor: PrincipalUser,
+    @AuthRequest() req: RequestWithAuth,
+  ) {
+    const info = requestInfo(req);
+    // a learner whose enrolments still work keeps the licences they paid for (blocked, not revoked):
+    // removing the personal data must not retroactively delete what was purchased
+    await this.licences.revokeAllForUser(params.id, actor, info, "account anonymized");
+    const user = await this.users.anonymize(actor, params.id, info);
     return ok(this.users.toListItem(user));
   }
 

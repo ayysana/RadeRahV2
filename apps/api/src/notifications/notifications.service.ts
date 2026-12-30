@@ -18,6 +18,8 @@ import type { PrincipalUser, RequestInfo } from "../auth/principal.js";
 export const MAIL_MAX_ATTEMPTS = 3;
 export const MAIL_RETRY_INTERVAL_MS = 5 * 60_000;
 const MAIL_RETRY_MIN_AGE_MS = 2 * 60_000;
+/** a claim older than this is considered abandoned (sender died mid-attempt) and may be retaken */
+const MAIL_CLAIM_STALE_MS = 5 * 60_000;
 const MAIL_BATCH = 50;
 const BROADCAST_CHUNK = 200;
 
@@ -196,6 +198,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
    * One attempt (or a retry) for one notification's e-mail; never throws into the business flow.
    * A notification has one delivery row: it is created on the first attempt (or beforehand, by a
    * broadcast) and every further attempt is counted on it.
+   *
+   * Exactly-once: a row already `SENT` is never sent again, and a live attempt is guarded by a
+   * `claimedAt` compare-and-set (stale after 5 minutes) so two callers — the broadcast loop and
+   * the periodic retryMail, or two API replicas — can never both send the same row. Before the
+   * claim existed, a broadcast longer than ~2 minutes of SMTP time overlapped with the retry
+   * loop and the tail of the audience received its e-mail twice.
    */
   private async sendFor(notification: Notification): Promise<void> {
     let log = await this.prisma.mailLog.findFirst({
@@ -204,28 +212,55 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     });
     const to = await this.emailAddress(notification.userId);
     if (!to) {
-      if (log)
-        await this.prisma.mailLog.update({
-          where: { id: log.id },
+      if (log && log.status !== "SENT")
+        await this.prisma.mailLog.updateMany({
+          where: { id: log.id, claimedAt: null },
           data: { status: "FAILED", error: "no e-mail address" },
         });
       return;
     }
+    // the provider confirmed delivery once — that decision is final, no matter who asks again
+    if (log?.status === "SENT") return;
+    // exhausted attempts are the retry loop's business; a direct caller must not resurrect them
+    if (log && log.attempts >= MAIL_MAX_ATTEMPTS) return;
     const attempts = (log?.attempts ?? 0) + 1;
-    log = log
-      ? await this.prisma.mailLog.update({
-          where: { id: log.id },
-          data: { attempts, status: "PENDING", error: null, updatedAt: new Date() },
-        })
-      : await this.prisma.mailLog.create({
+    const claim = { claimedAt: new Date(), status: "PENDING" as const, attempts, updatedAt: new Date() };
+    if (log) {
+      const claimed = await this.prisma.mailLog.updateMany({
+        where: {
+          id: log.id,
+          status: { not: "SENT" },
+          OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(Date.now() - MAIL_CLAIM_STALE_MS) } }],
+        },
+        data: claim,
+      });
+      if (!claimed.count) return; // another sender is mid-attempt (or it is SENT now)
+    } else {
+      let lostRace = false;
+      log = await this.prisma.mailLog
+        .create({
           data: {
             notificationId: notification.id,
             userId: notification.userId,
             toEnc: this.cipher.encrypt(to),
             subject: `${notification.title} — ${APP_NAME}`,
             attempts,
+            claimedAt: new Date(),
           },
+        })
+        .catch(async (e: unknown) => {
+          // concurrent first attempt: the other sender's row is the answer
+          if (typeof e === "object" && e && "code" in e && (e as { code?: string }).code === "P2002") {
+            lostRace = true;
+            return this.prisma.mailLog.findFirstOrThrow({
+              where: { notificationId: notification.id },
+              orderBy: { createdAt: "desc" },
+            });
+          }
+          throw e;
         });
+      if (lostRace && (log.status === "SENT" || log.claimedAt)) return;
+    }
     const link = notification.link ? `${this.webUrl}/#${notification.link}` : null;
     let status: "SENT" | "FAILED" = "FAILED";
     let error: string | null = null;
@@ -247,7 +282,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     }
     await this.prisma.mailLog.update({
       where: { id: log.id },
-      data: { status, error, sentAt, updatedAt: new Date() },
+      data: { status, error, sentAt, claimedAt: null, updatedAt: new Date() },
     });
     if (status === "FAILED")
       this.log.warn(`mail for notification ${notification.id} not sent (attempt ${attempts}): ${error}`);
@@ -289,8 +324,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Periodic retry of undelivered mail. Each instance claims a row by moving its `updatedAt`
-   * atomically before sending, so two replicas never send the same mail twice.
+   * Periodic retry of undelivered mail. Selection is cheap and racy by design: `sendFor` decides
+   * with the `claimedAt` compare-and-set who actually sends, so two replicas (and the broadcast
+   * loop running at the same time) can never double-send a row.
    */
   async retryMail(): Promise<{ retried: number }> {
     if (this.running) return { retried: 0 };
@@ -301,25 +337,22 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           status: { in: ["PENDING", "FAILED"] },
           attempts: { lt: MAIL_MAX_ATTEMPTS },
           updatedAt: { lt: new Date(Date.now() - MAIL_RETRY_MIN_AGE_MS) },
+          // a live claim belongs to a sender mid-attempt; a stale one may be taken back
+          OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(Date.now() - MAIL_CLAIM_STALE_MS) } }],
         },
         orderBy: { updatedAt: "asc" },
         take: MAIL_BATCH,
       });
       let retried = 0;
       for (const entry of due) {
-        const claimed = await this.prisma.mailLog.updateMany({
-          where: { id: entry.id, updatedAt: entry.updatedAt, status: { in: ["PENDING", "FAILED"] } },
-          data: { updatedAt: new Date() },
-        });
-        if (!claimed.count) continue; // another instance took it
         const notification = entry.notificationId
           ? await this.prisma.notification.findUnique({ where: { id: entry.notificationId } })
           : null;
         if (!notification) {
-          await this.prisma.mailLog.update({
-            where: { id: entry.id },
+          await this.prisma.mailLog.updateMany({
+            where: { id: entry.id, claimedAt: null },
             data: { status: "FAILED", error: "notification removed" },
-          });
+          }); // claimed meanwhile → the holder writes its own verdict
           continue;
         }
         await this.sendFor(notification);

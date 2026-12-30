@@ -1,6 +1,5 @@
 import { Controller, Get, Inject, Res } from "@nestjs/common";
 import type { Response } from "express";
-import { AppConfigService } from "../config/index.js";
 import { ok } from "../common/index.js";
 import { Public } from "../auth/principal.js";
 import { PrismaService } from "../prisma/index.js";
@@ -19,7 +18,6 @@ interface Check {
 @Controller({ path: "health" })
 export class HealthController {
   constructor(
-    private readonly config: AppConfigService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     private readonly rateLimit: RateLimitService,
     private readonly storage: StorageService,
@@ -28,11 +26,11 @@ export class HealthController {
   /** Liveness: the process is up and can serve traffic (no dependency checks). */
   @Get()
   live() {
+    // unauthenticated and world-readable: no version, no environment — the deployed revision is
+    // in the audit trail and the deploy logs, not on a public endpoint
     return ok({
       status: "ok",
       service: "raderah-api",
-      version: this.config.appVersion,
-      environment: this.config.nodeEnv,
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     });

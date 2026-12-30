@@ -7,6 +7,7 @@
 import { FieldCipher } from "../../src/crypto/field-cipher.js";
 import { REFERENCE_CATS, REFERENCE_COURSES, REFERENCE_MAJORS } from "./reference-catalog.js";
 import { REFERENCE_ARTICLES } from "./reference-articles.js";
+import { readingMinutesOf, wordCountOf } from "../../src/library/library.service.js";
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
 
 export async function seedReferenceContent(prisma: PrismaClient): Promise<Record<string, number>> {
@@ -21,6 +22,9 @@ export async function seedReferenceContent(prisma: PrismaClient): Promise<Record
         tags: a.tags ?? [],
         status: "PUBLISHED",
         publishedAt: a.publishedAt ? new Date(a.publishedAt) : null,
+        // reading stats are stored columns now (the public list never loads the body to compute them)
+        readingMinutes: readingMinutesOf(a.body),
+        wordCount: wordCountOf(a.body),
       },
     });
     created.articles += 1;

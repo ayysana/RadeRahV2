@@ -270,22 +270,24 @@ export class OrdersService {
   /**
    * Enrols the learner in every course of a paid order; safe to repeat. True when all are active.
    * Only a PAID order delivers — a refunded or cancelled one never re-opens access, whatever
-   * payment row points at it.
+   * payment row points at it — and an enrolment that staff (or a refund) deliberately cancelled
+   * stays cancelled: delivery counts it as not delivered instead of silently re-activating it.
    */
-  async deliver(order: Pick<Order, "id" | "userId" | "items" | "status">): Promise<boolean> {
+  async deliver(order: Pick<Order, "id" | "userId" | "items" | "status" | "paidAt">): Promise<boolean> {
     if (order.status !== "PAID") return false;
-    let active = 0;
-    for (const item of orderItems(order.items)) {
+    const items = orderItems(order.items);
+    let delivered = 0;
+    for (const item of items) {
       try {
-        await this.learning.enrollFromOrder(order.userId, item.courseId, SYSTEM_REQ);
-        active += 1;
+        const enrollment = await this.learning.enrollFromOrder(order.userId, item.courseId, SYSTEM_REQ, order.paidAt);
+        if (enrollment.status === "ACTIVE" || enrollment.status === "COMPLETED") delivered += 1;
       } catch (e) {
         this.log.warn(
           `order ${order.id}: course ${item.courseId} not delivered yet — ${(e as Error).message}`,
         );
       }
     }
-    return active > 0 && active === orderItems(order.items).length;
+    return delivered > 0 && delivered === items.length;
   }
 
   /**
@@ -337,13 +339,15 @@ export class OrdersService {
     let fixed = 0;
     for (const order of recent) {
       const items = orderItems(order.items);
-      const active = await this.prisma.enrollment.count({
-        where: {
-          userId: order.userId,
-          courseId: { in: items.map((i) => i.courseId) },
-          status: { in: ["ACTIVE", "COMPLETED"] },
-        },
+      const rows = await this.prisma.enrollment.findMany({
+        where: { userId: order.userId, courseId: { in: items.map((i) => i.courseId) } },
+        select: { status: true, cancelledBy: true },
       });
+      // every item has its enrolment and at least one was cancelled deliberately (staff/refund):
+      // that is a decision to keep, not a delivery gap to repair every minute
+      const deliberatelyCancelled = rows.some((r) => r.status === "CANCELLED" && r.cancelledBy);
+      if (rows.length >= items.length && deliberatelyCancelled) continue;
+      const active = rows.filter((r) => r.status === "ACTIVE" || r.status === "COMPLETED").length;
       if (active < items.length) {
         fixed += 1;
         if (await this.deliver(order)) await this.notifyDelivered(order);
@@ -424,7 +428,7 @@ export class OrdersService {
       select: { id: true },
     });
     for (const enrollment of paid)
-      await this.learning.setEnrollmentStatus(enrollment.id, { status: "CANCELLED" }, actor, req);
+      await this.learning.setEnrollmentStatus(enrollment.id, { status: "CANCELLED" }, actor, req, "REFUND");
     this.audit.log({
       action: AuditAction.ORDER_REFUNDED,
       actorId: actor.userId,
