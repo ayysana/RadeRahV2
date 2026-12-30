@@ -23,6 +23,8 @@ APP="raderah.test"
 FILES="files.raderah.test"
 
 die() {
+  # ::error → the failure also shows up as an annotation in the job summary, not only in the log
+  printf '::error::web-image-checks: %s\n' "$*"
   printf 'web-image-checks: FAIL — %s\n' "$*" >&2
   exit 1
 }
@@ -117,10 +119,16 @@ tls_assertions() {
   [ "$code" = 502 ] || die "${FILES} must be proxied to the object store (expected 502, got $code)"
   grep -qi '^strict-transport-security:' "$headers" || die "HSTS header missing on ${FILES}"
   rm -f "$headers"
-  # plain HTTP → HTTPS for both names, path and query preserved
+  # plain HTTP → HTTPS for both names, path and query preserved.
+  # Never `read < <(curl …)` here: curl's -w output has no trailing newline, `read` then returns 1
+  # at EOF and set -e ends the script silently right at this line (run 52708315221 et al. — the
+  # step "failed" in 1–2 s with every real assertion already passed and no error message).
   for name in "$APP" "$FILES"; do
-    read -r code location < <(curl -s --max-time 15 -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $name" "http://127.0.0.1:${http_port}/some/path?q=1")
-    [ "$code" = 301 ] && [ "$location" = "https://${name}/some/path?q=1" ] || die "${name}: expected 301 → https, got ${code} ${location}"
+    out=$(curl -s --max-time 15 -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $name" "http://127.0.0.1:${http_port}/some/path?q=1")
+    code=${out%% *}
+    location=${out#* }
+    [ "$code" = 301 ] && [ "$location" = "https://${name}/some/path?q=1" ] ||
+      die "${name}: expected 301 → https://${name}/some/path?q=1, got ${code} ${location}"
   done
 }
 
@@ -129,21 +137,30 @@ tls_check() {
   work=$(mktemp -d)
   certdir="$work/certs"
   mkdir -p "$certdir"
-  # a self-signed certificate for both names; trusted by the checks themselves below (never -k)
-  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${APP}" \
-    -addext "subjectAltName=DNS:${APP},DNS:${FILES}" \
-    -addext "basicConstraints=critical,CA:TRUE" \
-    -keyout "$certdir/privkey.pem" -out "$certdir/fullchain.pem" > /dev/null 2>&1
+  # a self-signed certificate for both names; trusted by the checks themselves below (never -k).
+  # openssl's own errors are kept (a runner without a working openssl must fail loudly, not in chmod)
+  if ! openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${APP}" \
+      -addext "subjectAltName=DNS:${APP},DNS:${FILES}" \
+      -addext "basicConstraints=critical,CA:TRUE" \
+      -keyout "$certdir/privkey.pem" -out "$certdir/fullchain.pem" 2> "$work/openssl.err"; then
+    cat "$work/openssl.err" >&2
+    die "openssl could not generate the test certificate (stderr above)"
+  fi
+  [ -s "$certdir/privkey.pem" ] && [ -s "$certdir/fullchain.pem" ] ||
+    die "openssl reported success but a certificate file is missing (ls: $(ls -la "$certdir" 2>&1))"
   chmod 644 "$certdir"/*.pem
+  chmod 755 "$work" "$certdir" # mktemp -d gives 700; the container must be able to traverse into it
   # nginx -t renders the RR_* template and checks every server block (its verdict is on stderr)
   out=$(docker run --rm --add-host api:127.0.0.1 --add-host garage:127.0.0.1 -v "$certdir:/etc/nginx/certs:ro" \
     -e RR_SERVER_NAME="$APP" -e RR_TLS_ENABLED=true "$IMAGE" nginx -t 2>&1 || true)
+  printf '%s\n' "$out"
   printf '%s\n' "$out" | grep -q "test is successful" || {
-    printf '%s\n' "$out"
-    die "nginx -t rejected the rendered TLS configuration"
+    die "nginx -t rejected the rendered TLS configuration (output above)"
   }
   https_port=$(free_port)
   http_port=$(free_port)
+  # the kernel may hand out the same ephemeral port twice in a row — publishing both would collide
+  while [ "$http_port" = "$https_port" ]; do http_port=$(free_port); done
   cid="raderah-web-tls-$$"
   echo "tls: publishing :443 on 127.0.0.1:${https_port} and :80 on 127.0.0.1:${http_port}"
   docker run -d --name "$cid" --add-host api:127.0.0.1 --add-host garage:127.0.0.1 \
