@@ -39,6 +39,9 @@ ENV NODE_ENV=production \
 WORKDIR /app/apps/api
 COPY --from=prod-deps /app/node_modules /app/node_modules
 COPY --from=prod-deps /app/packages /app/packages
+# 33 compiled API modules import @raderah/shared at runtime (node_modules links it to ../../packages/shared,
+# whose `exports` point at dist/): prod-deps only ever copied its manifest, so the build output is required
+COPY --from=build /app/packages/shared/dist /app/packages/shared/dist
 COPY --from=build /app/apps/api/dist /app/apps/api/dist
 # S3 smoke test, run from inside the running container by scripts/deploy.sh (both networks: object store + public endpoint)
 COPY scripts/storage-smoke.mjs /app/scripts/storage-smoke.mjs
