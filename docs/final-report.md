@@ -36,7 +36,15 @@
 
 ## 4. Commits per phase
 
-(filled in by `docs/final-report.md` updates after each push — see GitHub compare links)
+> **Push status (updated per phase):** nothing has been pushed yet. The only available GitHub write
+> channel is the account connector, whose write operations wait for an approval in the web UI; the
+> request timed out / was declined, so no branch exists on GitHub and `main` is untouched at `7d5cfcc`.
+> Local commits on `work/raderah-complete-platform` (from `main`):
+
+| Phase | Local commit | On GitHub |
+| --- | --- | --- |
+| 0 | `fdf2d30` | ⚫ not pushed |
+| 1 | `dce33b0` | ⚫ not pushed |
 
 ## 5. External dependencies (credentials required before launch)
 
