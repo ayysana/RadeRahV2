@@ -278,4 +278,18 @@ seed creates **0 accounts** · **10/10 E2E journeys on React 19** · web-image-c
 (three consecutive runs) · compose dev+prod. The audit job is unchanged (`continue-on-error`,
 as before).
 
+### The api-tests failure that surfaced once Garage worked (December 30, evening)
+
+With A–C fixed, the first GitHub run that actually reached the API test step
+([`52744682156`](https://github.com/ayysana/RadeRahV2/actions/runs/52744682156) / main merge
+[`52744638105`](https://github.com/ayysana/RadeRahV2/actions/runs/52744638105), 7/8 jobs green)
+failed it after 26 s: jest runs two parallel workers in CI, and every suite truncates the whole
+shared database — one worker's truncate/reseed races the other's inserts. Reproduced locally with
+the exact CI invocation (6 suites / 53 tests: unique-constraint violations, `deadlock detected`,
+one rate-limit test polluted through shared Redis).
+
+| Root cause | Fix | Verified |
+| --- | --- | --- |
+| Parallel jest workers share one PostgreSQL database and one Redis; `createTestAppWithDb` truncates every table per suite — safe sequentially, destructive in parallel | `apps/api/test/worker-isolation.ts` (jest `setupFiles`): per-worker database `<template>_w<id>` cloned from the migrated template (recreated on migration-history mismatch) + per-worker Redis logical DB; `DATABASE_URL`/`REDIS_URL` rewritten per worker. Suites within a worker stay sequential | `CI=true npm test -w @raderah/api -- --coverage` (2 workers, the exact CI invocation): **167/167, four consecutive runs**, `raderah_test_w1`/`_w2` created as expected. Whole api-tests chain re-validated on PostgreSQL 18 + Redis 7.4 + Garage 2.6.0: migrate ✓ · drift ✓ · storage smoke ✓ · dev seed idempotent ✓ · production seed 0 accounts ✓. E2E 10/10 on the same stack |
+
 Browser (headless Chromium, dev stack, staff session with TOTP): the panel shows the role badge and twelve tabs; the overview renders real counts (users, suspended, active enrolments, pending reviews, published/draft courses, revenue, wallet balances, staff) and the pending payments/reviews lists; "ثبت‌نام‌ها", "مجوزهای پخش", "مالی" (orders and gateway payments with names, amounts and action buttons), "تنظیمات" and "گزارش‌ها" all load server data; changing a setting as `ADMIN` is refused by the API (`403`) and the page shows "دسترسی انجام این عملیات نداری." while the value stays unchanged; a file is switched to "فقط ثبت‌نام‌شدگان یک دوره" from the modal, the list shows the badge, anonymous download → `403`, an enrolled learner → redirect to the file; restored to public afterwards. Bugs found in the browser and fixed: external files had an empty download link on the public page (now every download goes through the API route), the admin modal could not show an existing file's link (staff detail route added), and replacing the overview markup dropped two approved utility classes (`p-3.5`, `sm:block`) from the build (restored in the equivalent markup).
