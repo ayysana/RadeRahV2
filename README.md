@@ -18,6 +18,10 @@ the `console` SMS provider). Staff use e-mail + password + mandatory TOTP (`/sta
 provisioned by invitation only — create the first admin with
 `npm run admin:invite -w @raderah/api -- --email you@example.com --role SUPER_ADMIN`.
 
+Catalog and learning (Phase 2): the approved course tree, course pages, dashboard and the
+users/courses/reviews tabs of the admin panel run on the real API (`/api/v1/catalog`, `/content/*`,
+enrolments, server-computed progress, moderated reviews).
+
 Full stack in Docker: `docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up`.
 Production: `scripts/deploy.sh` (see `docs/deployment.md`).
 

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { getCat, getMajor, coursePath, type SpecialCourse } from "../lib/courses";
+import { coursePath, type SpecialCourse } from "../lib/courses";
 import { fa, jDate, money, num } from "../lib/data";
 import { useStore, type WalletTx } from "../lib/store";
 import {
@@ -25,7 +25,7 @@ const CourseIcon = ({ c }: { c: SpecialCourse }) =>
   c.art === "propulsion" ? <IcCog className="h-6 w-6" /> : <IcBolt className="h-6 w-6" />;
 
 export default function Dashboard() {
-  const { state, user, ready, logout, addFunds, setProfile, toast } = useStore();
+  const { user, ready, logout, addFunds, setProfile, toast, courses, getMajor, getCat, myEnrollments, myReviews, refreshReviews, refreshEnrollments, delReview } = useStore();
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>("overview");
   const [fundOpen, setFundOpen] = useState(false);
@@ -35,14 +35,27 @@ export default function Dashboard() {
   const [pName, setPName] = useState("");
   const [pEmail, setPEmail] = useState("");
 
+  /* با هر باز شدن داشبورد، وضعیت ثبت‌نام‌ها و تأیید نظرات از سرور خوانده می‌شود */
+  useEffect(() => {
+    void refreshReviews();
+    void refreshEnrollments();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+
   /* تا نشست اولیه بررسی شود، تصمیم نمی‌گیریم (وگرنه ریدایرکت ناخواسته رخ می‌دهد) */
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace />;
   const name = pName || user.name;
   const email = pEmail || user.email;
 
-  const myCourses = state.courses.filter((c) => user.enrolled.includes(c.id));
-  const myReviews = state.reviews.filter((r) => r.userId === user.id);
+  const myCourses = courses.filter((c) => user.enrolled.includes(c.id));
+  const progressOf = (courseId: string) => myEnrollments.find((e) => e.courseId === courseId)?.progressPct ?? 0;
+
+  const onDeleteReview = async (id: string) => {
+    const err = await delReview(id);
+    if (err) toast(err, "err");
+    else toast("نظرت حذف شد.", "info");
+  };
 
   const pay = () => {
     const val = custom ? parseInt(custom.replace(/[^\d]/g, ""), 10) : amount;
@@ -107,7 +120,7 @@ export default function Dashboard() {
                 {stat("موجودی کیف پول", money(user.balance), "text-saff")}
                 {stat("دوره‌های من", fa(myCourses.length), "text-turq")}
                 {stat("نظرات ثبت‌شده", fa(myReviews.length), "text-turq")}
-                {stat("دوره‌های فعال سایت", fa(state.courses.length), "text-coral")}
+                {stat("دوره‌های فعال سایت", fa(courses.length), "text-coral")}
               </div>
 
               {/* دوره‌های من */}
@@ -202,6 +215,7 @@ export default function Dashboard() {
                 myCourses.map((c) => {
                   const major = getMajor(c.majorId);
                   const cat = getCat(major, c.catId);
+                  const prog = progressOf(c.id);
                   return (
                     <div key={c.id} className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-5 sm:flex-row sm:items-center">
                       <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-turq/10 text-turq">
@@ -217,6 +231,16 @@ export default function Dashboard() {
                           <span className="rounded-full bg-saff/12 px-2.5 py-1 text-[10px] font-black text-saff">{c.provider}</span>
                           <span className="rounded-full bg-ink px-2.5 py-1 text-[10px] font-bold text-slate-400">پلتفرم: {c.platform}</span>
                         </div>
+                        {prog > 0 && (
+                          <div className="mt-3 max-w-sm">
+                            <div className="flex justify-between text-[10px] font-bold text-slate-500">
+                              <span>پیشرفت دوره</span><span>{fa(prog)}٪</span>
+                            </div>
+                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink">
+                              <div className="h-full rounded-full bg-turq" style={{ width: `${prog}%` }} />
+                            </div>
+                          </div>
+                        )}
                       </div>
                       <div className="flex shrink-0 gap-2">
                         {c.link && (
@@ -259,20 +283,29 @@ export default function Dashboard() {
                 </div>
               ) : (
                 myReviews.map((r) => {
-                  const target = state.courses.find((c) => c.id === r.targetId)?.title ?? "دورهٔ حذف‌شده";
+                  const target = r.courseTitle ?? courses.find((c) => c.id === r.courseId)?.title ?? "دورهٔ حذف‌شده";
+                  const badge = r.status === "APPROVED"
+                    ? "bg-turq/12 text-turq"
+                    : r.status === "REJECTED" ? "bg-coral/12 text-coral" : "bg-saff/12 text-saff";
                   return (
                     <div key={r.id} className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-sm font-black text-slate-100">{target}</p>
                         <div className="flex items-center gap-3">
                           <Stars value={r.rating} size="w-3.5 h-3.5" />
-                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${r.approved ? "bg-turq/12 text-turq" : "bg-saff/12 text-saff"}`}>
-                            {r.approved ? "منتشرشده" : "در انتظار تأیید"}
+                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${badge}`}>
+                            {r.status === "APPROVED" ? "منتشرشده" : r.status === "REJECTED" ? "ردشده" : "در انتظار تأیید"}
                           </span>
                         </div>
                       </div>
                       <p className="mt-2 text-sm leading-7 text-slate-400">{r.comment}</p>
-                      <p className="mt-2 text-[11px] text-slate-600">{jDate(r.date)}</p>
+                      {r.status === "REJECTED" && r.rejectReason && (
+                        <p className="mt-2 rounded-lg bg-coral/10 px-3 py-2 text-xs leading-6 text-coral">دلیل رد: {r.rejectReason}</p>
+                      )}
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-600">{jDate(new Date(r.createdAt).getTime())}</p>
+                        <button onClick={() => void onDeleteReview(r.courseId)} className="cursor-pointer text-[11px] font-black text-slate-500 transition hover:text-coral">حذف نظر</button>
+                      </div>
                     </div>
                   );
                 })

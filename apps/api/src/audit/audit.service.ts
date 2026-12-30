@@ -27,6 +27,26 @@ export const AuditAction = {
   STAFF_INVITATION_REVOKED: "staff.invitation_revoked",
   STAFF_INVITATION_ACCEPTED: "staff.invitation_accepted",
   SETTING_CHANGED: "setting.changed",
+  /* content — Phase 2 */
+  CONTENT_MAJOR_CREATED: "content.major_created",
+  CONTENT_MAJOR_UPDATED: "content.major_updated",
+  CONTENT_MAJOR_DELETED: "content.major_deleted",
+  CONTENT_CATEGORY_CREATED: "content.category_created",
+  CONTENT_CATEGORY_UPDATED: "content.category_updated",
+  CONTENT_CATEGORY_DELETED: "content.category_deleted",
+  CONTENT_COURSE_CREATED: "content.course_created",
+  CONTENT_COURSE_UPDATED: "content.course_updated",
+  CONTENT_COURSE_DELETED: "content.course_deleted",
+  CONTENT_ITEMS_REPLACED: "content.items_replaced",
+  CONTENT_ITEM_DELETED: "content.item_deleted",
+  /* learning — Phase 2 */
+  ENROLLMENT_CREATED: "learning.enrollment_created",
+  ENROLLMENT_CANCELLED: "learning.enrollment_cancelled",
+  ENROLLMENT_STATUS_CHANGED: "learning.enrollment_status_changed",
+  COURSE_COMPLETED: "learning.course_completed",
+  REVIEW_SUBMITTED: "learning.review_submitted",
+  REVIEW_DELETED: "learning.review_deleted",
+  REVIEW_MODERATED: "learning.review_moderated",
 } as const;
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
 

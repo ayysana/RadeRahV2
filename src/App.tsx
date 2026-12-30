@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import { AuthProvider } from "./lib/auth";
+import { CatalogProvider } from "./lib/catalog";
 import { StoreProvider } from "./lib/store";
 import Home from "./pages/Home";
 import { CatPage, CoursePage, Courses, MajorPage } from "./pages/Courses";
@@ -16,6 +17,7 @@ import Admin from "./pages/Admin";
 export default function App() {
   return (
     <AuthProvider>
+      <CatalogProvider>
       <StoreProvider>
         <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <Layout>
@@ -50,6 +52,7 @@ export default function App() {
           </Layout>
         </HashRouter>
       </StoreProvider>
+      </CatalogProvider>
     </AuthProvider>
   );
 }

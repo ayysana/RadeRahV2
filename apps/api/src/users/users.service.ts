@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   ApiErrorCode,
   canAssignRole,
@@ -11,7 +11,7 @@ import {
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, paged, pageMeta } from "../common/index.js";
-import { FieldCipher } from "../crypto/index.js";
+import { FieldCipher, FieldCipherError } from "../crypto/index.js";
 import { AppConfigService } from "../config/index.js";
 import { PrismaService } from "../prisma/index.js";
 import type { Prisma, User, UserStatus } from "../generated/prisma/client.js";
@@ -63,6 +63,8 @@ export class UsersService {
     private readonly config: AppConfigService,
   ) {}
 
+  private readonly logger = new Logger(UsersService.name);
+
   // ---------- lookups ----------
   findByPhone(phone: string) {
     return this.prisma.user.findUnique({ where: { phone: this.cipher.encrypt(phone) } });
@@ -110,12 +112,28 @@ export class UsersService {
   }
 
   // ---------- decrypted views (never expose raw rows) ----------
-  phoneOf(user: Pick<User, "phone">): string | null {
-    return user.phone ? this.cipher.decrypt(user.phone) : null;
+  phoneOf(user: Pick<User, "id" | "phone">): string | null {
+    return this.open(user, "phone", user.phone);
   }
 
-  emailOf(user: Pick<User, "email">): string | null {
-    return user.email ? this.cipher.decrypt(user.email) : null;
+  emailOf(user: Pick<User, "id" | "email">): string | null {
+    return this.open(user, "email", user.email);
+  }
+
+  /**
+   * Opens a sealed personal-data column for display. A value sealed with another key (key loss or
+   * rotation) or corrupted data must never turn a whole list into a 500: that row simply shows no
+   * phone/e-mail and the fact is logged — never the value itself.
+   */
+  private open(user: Pick<User, "id">, column: "phone" | "email", sealed: string | null): string | null {
+    if (!sealed) return null;
+    try {
+      return this.cipher.decrypt(sealed);
+    } catch (e) {
+      if (!(e instanceof FieldCipherError)) throw e;
+      this.logger.warn(`sealed ${column} of user ${user.id} is unreadable with the current key`);
+      return null;
+    }
   }
 
   toPrincipal(user: User, kind: SessionKind): PrincipalDto {

@@ -267,6 +267,19 @@ export const adminUserQuerySchema = searchSchema.extend({
 });
 export type AdminUserQuery = z.infer<typeof adminUserQuerySchema>;
 
+/** آیتم فهرست کاربران در پنل مدیریت (GET /users) */
+export interface AdminUserListItemDto {
+  id: string;
+  fullName: string;
+  role: Role;
+  status: "ACTIVE" | "SUSPENDED";
+  phone: string | null; // display format
+  email: string | null;
+  mfaEnabled: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 export const adminUserUpdateSchema = z
   .object({
     status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
@@ -302,3 +315,218 @@ export interface OtpRequestResultDto {
   resendAfterSeconds: number;
   expiresInSeconds: number;
 }
+
+/* ================= محتوای آموزشی، ثبت‌نام و نظرات (Phase 2) ================= */
+export type ContentStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+export type CourseArt = "ELECTRICAL" | "PROPULSION" | "GENERIC";
+export type CourseItemKind = "VIDEO" | "SESSION" | "FILE" | "QUIZ";
+export type EnrollmentStatus = "ACTIVE" | "COMPLETED" | "CANCELLED";
+export type EnrollmentSource = "MANUAL" | "ROOMIT" | "PAYMENT";
+export type ReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface CatDto {
+  id: string; // "<majorId>.<slug>"
+  slug: string;
+  title: string;
+  desc: string;
+  courseCount: number;
+  isActive: boolean;
+}
+export interface MajorDto {
+  id: string;
+  title: string;
+  en: string;
+  icon: string;
+  desc: string;
+  isActive: boolean;
+  cats: CatDto[];
+}
+export interface CourseItemProgressDto {
+  positionSec: number;
+  maxPositionSec: number;
+  completedAt: string | null;
+  updatedAt: string;
+}
+export interface CourseItemDto {
+  id: string;
+  title: string;
+  kind: CourseItemKind;
+  sortOrder: number;
+  durationSec: number;
+  isPublished: boolean;
+  progress: CourseItemProgressDto | null;
+}
+export interface CourseDto {
+  id: string;
+  title: string;
+  majorId: string;
+  catId: string;
+  hours: number;
+  instructor: string;
+  instructorBio: string;
+  provider: string;
+  certificate: string;
+  platform: string;
+  link: string;
+  art: CourseArt;
+  intro: string;
+  outcomes: string[];
+  audience: string[];
+  price: number;
+  status: ContentStatus;
+  publishedAt: string | null;
+  ratingAvg: number;
+  ratingCount: number;
+  studentCount: number;
+  /** فقط برای کاربر واردشده در GET /courses/:id */
+  enrollment: { status: EnrollmentStatus; progressPct: number } | null;
+}
+export interface RatingAgg {
+  ratingAvg: number;
+  ratingCount: number;
+}
+export interface CatalogDto {
+  majors: MajorDto[];
+  courses: CourseDto[];
+}
+export interface EnrollmentDto {
+  id: string;
+  courseId: string;
+  course: CourseDto;
+  status: EnrollmentStatus;
+  source: EnrollmentSource;
+  progressPct: number;
+  enrolledAt: string;
+  completedAt: string | null;
+  lastActivityAt: string | null;
+  items: CourseItemDto[];
+}
+export interface ReviewDto {
+  id: string;
+  courseId: string;
+  courseTitle?: string;
+  userName: string;
+  rating: number;
+  comment: string;
+  status: ReviewStatus;
+  rejectReason: string | null;
+  createdAt: string;
+}
+export interface OverviewDto {
+  enrollments: number;
+  completed: number;
+  avgProgress: number;
+  reviews: number;
+  pendingReviews: number;
+  recent: Array<{ courseId: string; title: string; progressPct: number; lastActivityAt: string | null }>;
+}
+
+/* ---------- اسکیماهای ورودی ---------- */
+export const progressUpdateSchema = z.object({
+  positionSec: z.coerce.number().int().min(0).max(60 * 60 * 20),
+});
+export const reviewUpsertSchema = z.object({
+  rating: z.coerce.number().int().min(1, "امتیاز بین ۱ تا ۵ باشد").max(5, "امتیاز بین ۱ تا ۵ باشد"),
+  comment: z.string().trim().min(5, "نظرت را کمی کامل‌تر بنویس (حداقل ۵ حرف).").max(1000),
+});
+export type ReviewUpsertInput = z.infer<typeof reviewUpsertSchema>;
+export type ProgressUpdateInput = z.infer<typeof progressUpdateSchema>;
+export const reviewModerateSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+  reason: z.string().trim().max(200).optional(),
+});
+export type ReviewModerateInput = z.infer<typeof reviewModerateSchema>;
+export const reviewQuerySchema = searchSchema.extend({
+  status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+  courseId: z.string().trim().min(1).max(60).optional(),
+});
+export type ReviewQuery = z.infer<typeof reviewQuerySchema>;
+
+const slug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/, "نشانی باید فقط حروف کوچک انگلیسی، عدد و خط تیره باشد (حداقل ۲ حرف)");
+const sortField = z.coerce.number().int().min(0).max(10_000).default(0);
+/* در اسکیمای ویرایش، ترتیب فقط وقتی ارسال شود تغییر می‌کند (پیش‌فرضِ sortField در PATCH اعمال نمی‌شود) */
+const sortOptional = z.coerce.number().int().min(0).max(10_000).optional();
+export const majorUpsertSchema = z.object({
+  id: slug,
+  title: z.string().trim().min(2).max(80),
+  en: z.string().trim().max(80).optional(),
+  icon: z.enum(["chip", "bolt", "cog", "factory", "building", "flask", "layers", "car"]).optional(),
+  desc: z.string().trim().max(400).optional(),
+  sortOrder: sortField,
+  isActive: z.boolean().optional(),
+});
+export const majorUpdateSchema = majorUpsertSchema.partial().extend({ sortOrder: sortOptional });
+export type MajorUpsertInput = z.infer<typeof majorUpsertSchema>;
+export type MajorUpdateInput = z.infer<typeof majorUpdateSchema>;
+export const categoryUpsertSchema = z.object({
+  majorId: z.string().trim().min(1).max(40),
+  slug,
+  title: z.string().trim().min(2).max(80),
+  desc: z.string().trim().max(400).optional(),
+  sortOrder: sortField,
+  isActive: z.boolean().optional(),
+});
+export const categoryUpdateSchema = categoryUpsertSchema.partial().extend({ sortOrder: sortOptional });
+export type CategoryUpsertInput = z.infer<typeof categoryUpsertSchema>;
+export type CategoryUpdateInput = z.infer<typeof categoryUpdateSchema>;
+export const courseUpsertSchema = z.object({
+  id: slug,
+  majorId: z.string().trim().min(1).max(40),
+  catId: z.string().trim().min(1).max(40), // slug شاخه
+  title: z.string().trim().min(3).max(120),
+  hours: z.coerce.number().int().min(0).max(2000).optional(),
+  instructor: z.string().trim().max(80).optional(),
+  instructorBio: z.string().trim().max(200).optional(),
+  provider: z.string().trim().max(120).optional(),
+  certificate: z.string().trim().max(200).optional(),
+  platform: z.string().trim().max(120).optional(),
+  link: z.string().trim().max(600).optional(),
+  art: z.enum(["ELECTRICAL", "PROPULSION", "GENERIC"]).optional(),
+  intro: z.string().trim().max(5000).optional(),
+  outcomes: z.array(z.string().trim().min(1).max(300)).max(30).optional(),
+  audience: z.array(z.string().trim().min(1).max(300)).max(30).optional(),
+  price: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
+  status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(),
+  sortOrder: sortField,
+  spotCourseIds: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
+});
+export const courseUpdateSchema = courseUpsertSchema.partial().extend({ sortOrder: sortOptional });
+export type CourseUpsertInput = z.infer<typeof courseUpsertSchema>;
+export type CourseUpdateInput = z.infer<typeof courseUpdateSchema>;
+export const courseItemInputSchema = z.object({
+  id: z.string().trim().min(1).max(26).optional(), // موجود = همان آیتم به‌روزرسانی می‌شود
+  title: z.string().trim().min(2).max(160),
+  kind: z.enum(["VIDEO", "SESSION", "FILE", "QUIZ"]).optional(),
+  durationSec: z.coerce.number().int().min(0).max(60 * 60 * 20).optional(),
+  externalUrl: z.string().trim().max(600).optional(),
+  isPublished: z.boolean().optional(),
+});
+export const courseItemsReplaceSchema = z.object({
+  items: z.array(courseItemInputSchema).max(500),
+});
+export type CourseItemInput = z.infer<typeof courseItemInputSchema>;
+export type CourseItemsReplaceInput = z.infer<typeof courseItemsReplaceSchema>;
+export const courseAdminQuerySchema = searchSchema.extend({
+  status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(),
+  majorId: z.string().trim().max(40).optional(),
+  categoryId: z.string().trim().max(80).optional(),
+});
+export type CourseAdminQuery = z.infer<typeof courseAdminQuerySchema>;
+export const enrollmentQuerySchema = searchSchema.extend({
+  courseId: z.string().trim().min(1).max(60).optional(),
+  userId: z.string().trim().min(1).max(26).optional(),
+  status: z.enum(["ACTIVE", "COMPLETED", "CANCELLED"]).optional(),
+});
+export const manualEnrollSchema = z.object({
+  userId: z.string().trim().min(1).max(26),
+  courseId: z.string().trim().min(1).max(60),
+});
+export const enrollmentStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "COMPLETED", "CANCELLED"]),
+});
+export type EnrollmentQuery = z.infer<typeof enrollmentQuerySchema>;
+export type EnrollmentStatusInput = z.infer<typeof enrollmentStatusSchema>;

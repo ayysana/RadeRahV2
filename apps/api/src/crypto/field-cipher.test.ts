@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { FieldCipher, randomBase64Key } from "./field-cipher.js";
+import { FieldCipher, FieldCipherError, randomBase64Key } from "./field-cipher.js";
 import {
   base32Decode,
   base32Encode,
@@ -37,10 +37,12 @@ describe("FieldCipher (deterministic AES-256-GCM)", () => {
     const sealed = cipher.encrypt("09121234567");
     const [, iv, ct, tag] = sealed.split(".");
     const flipped = ct[0] === ct[0].toLowerCase() ? ct.toUpperCase() : ct.toLowerCase();
-    expect(() => cipher.decrypt(`v1.${iv}.${flipped}.${tag}`)).toThrow();
+    expect(() => cipher.decrypt(`v1.${iv}.${flipped}.${tag}`)).toThrow(FieldCipherError);
     // a truncated tag (a valid prefix) must never verify
-    expect(() => cipher.decrypt(`v1.${iv}.${ct}.${tag.slice(0, -2)}`)).toThrow();
+    expect(() => cipher.decrypt(`v1.${iv}.${ct}.${tag.slice(0, -2)}`)).toThrow(FieldCipherError);
     expect(() => cipher.decrypt(`v1.${iv}.${ct}.${tag}`)).not.toThrow();
+    // sealed with another key (key loss/rotation) → the typed error callers degrade on
+    expect(() => new FieldCipher(randomBase64Key()).decrypt(sealed)).toThrow(FieldCipherError);
   });
 
   it("requires exactly 32 bytes of key material", () => {

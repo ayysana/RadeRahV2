@@ -68,7 +68,64 @@ version is `v1`. OpenAPI/Swagger is not exposed in production (internal API); th
 `PrincipalDto = { id, fullName, role, status, phone (local format or null), email, mfaEnabled, sessionKind: STUDENT|STAFF }`.
 Roles and permissions: `packages/shared` (`ROLE_PERMISSIONS`, `hasPermission`, `canAssignRole`).
 
+## Phase 2 — Catalog, enrolment, progress and reviews
+
+### Public (no session)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/catalog` | `CatalogDto { majors: MajorDto[], courses: CourseDto[] }` — every **active** major with its categories (each with `courseCount`) and every **published** course. Drafts, archived courses and inactive majors are never included. |
+| `GET` | `/search?q=…` | Catalog search. `q` shorter than 2 characters → `200` with `[]`. |
+| `GET` | `/courses/:id` | `CourseDto`. Only published courses for the public; a staff session with `content.read` may read drafts. `404` otherwise. |
+| `GET` | `/courses/:id/reviews?page&pageSize` | **Approved** reviews only (`ReviewDto[]` + `meta`). |
+
+`CourseDto = { id, majorId, catId, title, hours, instructor, instructorBio, provider, certificate, platform, link, art, intro, outcomes[], audience[], price, status, publishedAt, ratingAvg, ratingCount, studentCount, enrollment? }`.
+`ratingAvg` / `ratingCount` aggregate **approved** reviews only; `studentCount` counts active enrolments; `enrollment = { status, progressPct }` is present only for a signed-in student in `GET /courses/:id`.
+
+### Student (session kind `STUDENT` unless noted)
+
+| Method | Path | Body | Response `data` / errors |
+| --- | --- | --- | --- |
+| `POST` | `/courses/:id/enroll` | `{}` | `EnrollmentDto`. Idempotent for an active enrolment. `402 PAYMENT_REQUIRED` for a priced course (free courses enrol directly; paid courses wait for checkout in Phase 5). |
+| `DELETE` | `/me/enrollments/:courseId` | – | `{ cancelled }`. A `PAYMENT`-source enrolment cannot be cancelled here (`409`). |
+| `GET` | `/me/enrollments` | – | `EnrollmentDto[]` (any session kind) with nested `items: CourseItemProgressDto[]`. |
+| `GET` | `/me/overview` | – | `OverviewDto { enrollments, completed, avgProgress, reviews, pendingReviews, recent[] }`. |
+| `PUT` | `/me/items/:itemId/progress` | `{ positionSec }` (0…72 000) | `{ itemId, positionSec, maxPosition, completed }`. Must be enrolled in the item's course (`403`). **The server decides completion**: position is clamped to `durationSec + 15`, an item completes only when the reported position is credible (`≤ durationSec + 60`) **and** `≥ 90 %` of the duration; `completedAt` is permanent. An enrolment becomes `COMPLETED` when every published item is completed. |
+| `POST` | `/courses/:id/reviews` | `{ rating: 1…5, comment: 5…1000 }` | `ReviewDto`. Only enrolled students; one review per student and course (re-submitting edits it); every submission is `PENDING` until moderated; `429` above 10 submissions/hour. |
+| `GET` | `/me/reviews` | – | `ReviewDto[]` of the caller (any session kind) with `courseTitle`, `status`, `rejectReason`. |
+| `DELETE` | `/me/reviews/:courseId` | – | `{ deleted }` — deletes the caller's review **for that course**. |
+
+### Content management (staff session, permission `content.manage`)
+
+| Method | Path | Body | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/content/majors` | – | `MajorDto[]` including inactive majors. |
+| `POST` / `PATCH` / `DELETE` | `/content/majors[:id]` | `MajorUpsertInput` (`id` slug, `title`, `en?`, `icon?`, `desc?`, `sortOrder?`, `isActive?`) / `MajorUpdateInput` (partial) | `409` duplicate id; delete only when it has no courses (`409` otherwise); empty categories cascade. |
+| `POST` / `PATCH` / `DELETE` | `/content/categories[:id]` (`id = <majorId>.<slug>`) | `CategoryUpsertInput { majorId, slug, title, desc?, sortOrder?, isActive? }` / partial | Parent and slug are immutable (ignored on update). |
+| `GET` | `/content/courses?page&pageSize&q&status&majorId&categoryId` | – | `CourseDto[]` + `meta`, **all** statuses. |
+| `GET` | `/content/courses/:id` | – | `CourseDto` incl. drafts. |
+| `POST` | `/content/courses` | `CourseUpsertInput` | Creates (defaults: price `0`, `DRAFT`). `404` unknown major/category, `409` duplicate id. |
+| `PATCH` | `/content/courses/:id` | `CourseUpdateInput` (partial; `id` ignored, `majorId`/`catId` re-parent the course) | `publishedAt` is set on the first publication and kept forever. |
+| `DELETE` | `/content/courses/:id` | – | `409` when the course has enrolments. |
+| `GET` / `PUT` | `/content/courses/:id/items` | `{ items: CourseItemInput[] }` (`id?` = keep/update an existing item, `title` 2…160, `kind?` VIDEO|SESSION|FILE|QUIZ, `durationSec?` ≤ 72 000, `externalUrl?`, `isPublished?`) | `PUT` replaces the whole list atomically (keep/update/delete/add; item ids must belong to the course → `404`). |
+| `DELETE` | `/content/items/:id` | – | Deletes one item. |
+
+Update schemas never apply defaults: omitting `sortOrder` in a `PATCH` keeps the stored order.
+
+### Enrolment and review administration
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/admin/enrollments?page&pageSize&q&courseId&userId&status` | `enrollments.manage` | `EnrollmentDto[]` + `meta`. |
+| `POST` | `/admin/enrollments` | `enrollments.manage` | `{ userId, courseId }` manual enrolment (source `MANUAL`, bypasses the price gate). |
+| `PATCH` | `/admin/enrollments/:id` | `enrollments.manage` | `{ status: ACTIVE|COMPLETED|CANCELLED }`. |
+| `GET` | `/admin/reviews?page&pageSize&q&status&courseId` | `reviews.moderate` | `ReviewDto[]` + `meta`. |
+| `PATCH` | `/admin/reviews/:id` | `reviews.moderate` | `{ status: APPROVED|REJECTED, reason? }` — `REJECTED` requires a reason (`400`). |
+
+`EnrollmentDto = { id, courseId, course: CourseDto, status, source: MANUAL|ROOMIT|PAYMENT, progressPct, enrolledAt, completedAt, lastActivityAt, items }`; `ReviewDto = { id, courseId, courseTitle?, userName, rating, comment, status, rejectReason, createdAt }`.
+
 ## Module map (filled in per phase)
 
 - Phase 0: `config`, `prisma`, `settings`, `health`, `logging`, `common`.
 - Phase 1: `crypto` (field cipher, TOTP), `ratelimit` (Redis), `sms`, `mail`, `audit`, `users`, `auth` (OTP, sessions, guards, MFA, invitations).
+- Phase 2: `catalog` (public catalog/search/reviews, DTO mappers, aggregates), `content` (majors/categories/courses/items management), `learning` (enrolment, progress, reviews, administration).

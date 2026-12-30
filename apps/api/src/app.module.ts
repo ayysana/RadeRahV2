@@ -13,6 +13,9 @@ import { RateLimitModule } from "./ratelimit/ratelimit.module.js";
 import { SettingsModule } from "./settings/settings.module.js";
 import { SmsModule } from "./sms/sms.module.js";
 import { UsersModule } from "./users/users.module.js";
+import { CatalogModule } from "./catalog/catalog.module.js";
+import { ContentModule } from "./content/content.module.js";
+import { LearningModule } from "./learning/learning.module.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
@@ -33,6 +36,9 @@ import { UsersModule } from "./users/users.module.js";
     SettingsModule,
     UsersModule,
     AuthModule,
+    CatalogModule,
+    ContentModule,
+    LearningModule,
     HealthModule,
   ],
   providers: [

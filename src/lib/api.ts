@@ -4,7 +4,7 @@
  * - state-changing requests carry the CSRF double-submit token read from its readable cookie
  * - credentials: same-origin (the session cookie is HttpOnly; JS never sees it)
  */
-import { ApiErrorCode, apiPath, type ApiErrorBody, type ApiOk } from "@raderah/shared";
+import { ApiErrorCode, apiPath, type ApiErrorBody, type ApiOk, type PageMeta } from "@raderah/shared";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -63,6 +63,24 @@ export const apiUrl = (path: string, query?: RequestOptions["query"]): string =>
 
 /** Performs the request; resolves with `data`, rejects with ApiError for every non-2xx response. */
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return (await envelope<T>(path, options)).data;
+}
+
+/** List requests: resolves with the page's `items` and its pagination `meta`. */
+export async function apiPaged<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ items: T[]; meta: PageMeta }> {
+  const { data, meta } = await envelope<T[]>(path, options);
+  return {
+    items: Array.isArray(data) ? data : [],
+    meta: (meta as PageMeta | undefined) ?? EMPTY_META(Array.isArray(data) ? data.length : 0),
+  };
+}
+
+const EMPTY_META = (n: number): PageMeta => ({ page: 1, pageSize: n, total: n, totalPages: 1 });
+
+async function envelope<T>(path: string, options: RequestOptions = {}): Promise<ApiOk<T>> {
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -90,7 +108,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   } catch {
     /* non-JSON body (proxy error page) → handled as a generic error below */
   }
-  if (res.ok) return (payload as ApiOk<T> | null)?.data as T;
+  if (res.ok) return (payload as ApiOk<T> | null) ?? { data: undefined as T };
 
   const err = (payload as ApiErrorBody | null)?.error;
   const status = res.status;

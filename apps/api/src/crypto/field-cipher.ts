@@ -8,6 +8,14 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:
  */
 const TAG_BYTES = 16;
 
+/** A sealed value that cannot be opened with this key (key loss/rotation or corrupted data). */
+export class FieldCipherError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FieldCipherError";
+  }
+}
+
 export class FieldCipher {
   private readonly encKey: Buffer;
   private readonly ivKey: Buffer;
@@ -35,11 +43,15 @@ export class FieldCipher {
       authTagLength: TAG_BYTES,
     });
     const tag = Buffer.from(tagB64, "base64url");
-    if (tag.length !== TAG_BYTES) throw new Error("sealed value has an invalid auth tag");
+    if (tag.length !== TAG_BYTES) throw new FieldCipherError("sealed value has an invalid auth tag");
     decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64url")), decipher.final()]).toString(
-      "utf8",
-    );
+    try {
+      return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64url")), decipher.final()]).toString(
+        "utf8",
+      );
+    } catch {
+      throw new FieldCipherError("sealed value cannot be opened with this key");
+    }
   }
 
   /** True when the stored value is sealed (so callers can avoid decrypting plaintext legacy rows). */

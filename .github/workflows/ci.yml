@@ -181,9 +181,9 @@ lockfile:
           MFA_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
           FIELD_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
         run: |
-          npx prisma migrate reset --force --skip-generate --skip-seed
-          npx prisma db seed
-          npx prisma db seed
+          # Prisma 7: reset applies every migration and then runs the configured seed itself
+          npx prisma migrate reset --force
+          npx prisma db seed   # idempotent (upsert by natural key)
           node --input-type=module -e '
             import pg from "pg";
             const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -198,8 +198,7 @@ lockfile:
         env:
           SEED_MODE: production
         run: |
-          npx prisma migrate reset --force --skip-generate --skip-seed
-          npx prisma db seed
+          npx prisma migrate reset --force # reset runs the seed in the configured mode
           npx prisma db seed
           node --input-type=module -e '
             import pg from "pg";

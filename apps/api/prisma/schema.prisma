@@ -71,6 +71,8 @@ model User {
   mfaChallenges  MfaChallenge[]
   recoveryCodes  MfaRecoveryCode[]
   auditsAsActor  AuditLog[] @relation("AuditActor")
+  enrollments    Enrollment[]
+  reviews        Review[]
 
   @@index([role])
   @@index([status])
@@ -202,4 +204,207 @@ model AuditLog {
   @@index([action, createdAt])
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+// ---------- محتوای آموزشی: رشته ← شاخه ← دوره ← آیتم — Phase 2 ----------
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// رشتهٔ مهندسی — کلید = اسلاگِ تأییدشده در طراحی (comp، elec، …)
+model Major {
+  id        String   @id @db.VarChar(40)
+  title     String   @db.VarChar(80)
+  enTitle   String   @map("en_title") @db.VarChar(80)
+  icon      String   @db.VarChar(20) // MajorIcon در طراحی (chip | bolt | cog | …)
+  desc      String   @db.VarChar(400)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cats    Category[]
+  courses Course[]
+
+  @@index([sortOrder])
+  @@map("majors")
+}
+
+/// شاخهٔ تخصصی زیر رشته — کلید = «<majorId>.<slug>» (auto زیر برق و مکانیک جدا است)
+model Category {
+  id        String @id @db.VarChar(80)
+  majorId   String @db.VarChar(40)
+  slug      String @db.VarChar(40)
+  title     String @db.VarChar(80)
+  desc      String @db.VarChar(400)
+  sortOrder Int    @default(0)
+  isActive  Boolean @default(true)
+
+  major   Major    @relation(fields: [majorId], references: [id], onDelete: Cascade)
+  courses Course[]
+
+  @@unique([majorId, slug])
+  @@index([majorId, sortOrder])
+  @@map("categories")
+}
+
+enum CourseArt {
+  ELECTRICAL
+  PROPULSION
+  GENERIC
+}
+
+/// دورهٔ تخصصی — محتوای تأییدشدهٔ طراحی اینجا زندگی می‌کند (نه در باندل جاوااسکریپت)
+model Course {
+  id            String         @id @db.VarChar(60) // slug: car-electrical-system
+  categoryId    String         @db.VarChar(80)
+  /// غیرطبقه‌بندی‌شده از شاخه (مسیریابی درختی /courses/<major>/<cat>/<course>)
+  majorId       String         @db.VarChar(40)
+  title         String         @db.VarChar(120)
+  hours         Int            @default(0)
+  instructor    String         @db.VarChar(80)
+  instructorBio String         @db.VarChar(200)
+  provider      String         @db.VarChar(120)
+  certificate   String         @db.VarChar(200)
+  platform      String         @db.VarChar(120)
+  /// لینک ثبت‌نام/ورود به کلاس (رومیت) — تا دریافت لینک خالی می‌ماند
+  link          String         @default("") @db.VarChar(600)
+  art           CourseArt      @default(GENERIC)
+  intro         String         @db.Text
+  outcomes      String[]       @default([])
+  audience      String[]       @default([])
+  /// تومان؛ ۰ = بدون هزینه (ثبت‌نام مستقیم) — تا فاز ۵ پرداخت فعّال نیست
+  price         Int            @default(0)
+  status        ContentStatus  @default(DRAFT)
+  sortOrder     Int            @default(0)
+  publishedAt   DateTime?
+  /// شناسه‌های دوره در پنل SpotPlayer — فاز ۳
+  spotCourseIds String[]       @default([])
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  category    Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  major       Major           @relation(fields: [majorId], references: [id], onDelete: Restrict)
+  items       CourseItem[]
+  enrollments Enrollment[]
+  reviews     Review[]
+
+  @@index([categoryId, status, sortOrder])
+  @@index([majorId, status])
+  @@map("courses")
+}
+
+enum CourseItemKind {
+  VIDEO
+  SESSION
+  FILE
+  QUIZ
+}
+
+/// عنصر دوره (درس/جلسه/فایل) — ویدئوها در فاز ۳ به SpotPlayer وصل می‌شوند
+model CourseItem {
+  id          String         @id @default(cuid(1)) @db.VarChar(26)
+  courseId    String         @db.VarChar(60)
+  title       String         @db.VarChar(160)
+  kind        CourseItemKind @default(VIDEO)
+  sortOrder   Int            @default(0)
+  durationSec Int            @default(0)
+  externalUrl String?        @db.VarChar(600)
+  spotItemId  String?        @db.VarChar(40)
+  isPublished Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  course   Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  progress CourseItemProgress[]
+
+  @@unique([courseId, sortOrder])
+  @@index([courseId, isPublished])
+  @@map("course_items")
+}
+
+// ---------- ثبت‌نام و پیشرفت — Phase 2 ----------
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum EnrollmentSource {
+  MANUAL
+  ROOMIT
+  PAYMENT
+}
+
+model Enrollment {
+  id            String           @id @default(cuid(1)) @db.VarChar(26)
+  userId        String           @db.VarChar(26)
+  courseId      String           @db.VarChar(60)
+  status        EnrollmentStatus @default(ACTIVE)
+  source        EnrollmentSource @default(MANUAL)
+  /// ۰–۱۰۰؛ فقط سرور از روی پیشرفت آیتم‌ها می‌سازد
+  progressPct   Int              @default(0)
+  enrolledAt    DateTime         @default(now())
+  completedAt   DateTime?
+  cancelledAt   DateTime?
+  lastActivityAt DateTime?
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course   Course             @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  progress CourseItemProgress[]
+
+  @@unique([userId, courseId])
+  @@index([courseId, status])
+  @@index([userId, status])
+  @@map("enrollments")
+}
+
+/// آخرین موقعیت پخش هر کاربر برای هر آیتم — «تنها پیشرفت» پیش می‌رود (ماکس)
+model CourseItemProgress {
+  id              String @id @default(cuid(1)) @db.VarChar(26)
+  userId          String @db.VarChar(26)
+  itemId          String @db.VarChar(26)
+  enrollmentId   String @db.VarChar(26)
+  positionSec     Int    @default(0)
+  maxPositionSec  Int    @default(0)
+  completedAt     DateTime?
+  updatedAt        DateTime @updatedAt
+
+  item       CourseItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([enrollmentId])
+  @@map("course_item_progress")
+}
+
+// ---------- نظرات (با تأیید مدیریت) — Phase 2 ----------
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Review {
+  id          String       @id @default(cuid(1)) @db.VarChar(26)
+  userId      String       @db.VarChar(26)
+  courseId    String       @db.VarChar(60)
+  rating      Int // ۱–۵ (CHECK در مایگریشن)
+  comment     String       @db.VarChar(1000)
+  status      ReviewStatus @default(PENDING)
+  decidedAt   DateTime?
+  decidedById String?      @db.VarChar(26)
+  rejectReason String?      @db.VarChar(200)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([courseId, status])
+  @@index([status, createdAt])
+  @@map("reviews")
 }

@@ -50,3 +50,23 @@ the session, logout clears cookies, anonymous `/dashboard` → `/login` and `/ad
 staff invitation link → password → TOTP enrolment with an independently computed RFC 6238 code →
 recovery codes → `/admin`; password + TOTP login; recovery-code login. Zero console/page errors.
 (These journeys are scripted with Playwright in Phase 9.)
+
+## Phase 2 — catalog, learning and reviews
+
+| Area | Tests | Type |
+| --- | --- | --- |
+| Public catalog (reference seed visible, drafts hidden until published, search, aggregates, `publishedAt`) · enrolment (idempotent, cancel, re-join, `401`/`403`/`404`/`402`) · progress rules (clamp, credibility, 90 % completion, enrolment completion, guards) · reviews (enrolled only, one per student, always pending until moderated, ratings from approved rows, RBAC on moderation, rejection needs a reason) · DB CHECK constraints reject invalid rows · staff content management (majors/categories/courses/items incl. atomic replace, delete rules, update schemas without defaults, keys ignored on update) · admin enrolments | `apps/api/src/learning/learning.integration.test.ts` (14) | integration (HTTP + PostgreSQL + Redis) |
+| Unreadable sealed phone/e-mail does not break the user list · typed `FieldCipherError` | `auth/staff-auth.integration.test.ts`, `crypto/field-cipher.test.ts` | integration / unit |
+| Web: paged request helper (`apiPaged`: items + meta, fallback meta, error envelopes) · principal → local record mapping | `src/lib/api.test.ts`, `src/lib/store.test.ts` (17) | unit (Vitest) |
+| Design preservation: every rule of the approved preview stylesheet is still emitted by the production build (`node scripts/css-preserve-check.mjs /tmp/preview.css`) | `scripts/css-preserve-check.mjs` | build check |
+
+Run locally in this environment: API **96 tests / 12 suites**, web **17 tests / 4 suites**, all passing
+(PostgreSQL 18.7, Redis 7.4.12). CSS check: 790 preview rules preserved, 18 added utility classes.
+
+Browser end-to-end (headless Chromium, dev stack, console SMS): anonymous course page → enrol button redirects to
+signup; Persian-digit OTP → profile → enrol from the course page (toast, "ثبت‌نام شدی", cancel link, review form) →
+submit a review (pending) → dashboard "نظرات من" (status badge, delete) → staff invitation → password + TOTP
+enrolment → `/admin`: overview counts from the server, users table (search/role filter, unreadable sealed rows
+shown as "—"), courses (create draft → not in public catalog → publish → appears → delete), review queue
+(approve → appears on the public page with updated rating; reject with reason). Enrolment cancel and course
+deletion verified in both directions. Zero page errors. (Scripted with Playwright in Phase 9.)

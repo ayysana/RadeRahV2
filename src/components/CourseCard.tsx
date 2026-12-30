@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { coursePath, getCat, getMajor, type SpecialCourse } from "../lib/courses";
+import { coursePath, type SpecialCourse } from "../lib/courses";
+import { useStore } from "../lib/store";
 import { fa } from "../lib/data";
 import { CourseArt, Avatar, IcArrow, IcCap, IcCar, IcClock, MAJOR_ICONS, OpenBadge, Reveal } from "../lib/ui";
 
@@ -8,6 +9,7 @@ import { CourseArt, Avatar, IcArrow, IcCap, IcCar, IcClock, MAJOR_ICONS, OpenBad
 export default function CourseCard({
   course, delay = 0, compact = false,
 }: { course: SpecialCourse; delay?: number; compact?: boolean }) {
+  const { getMajor, getCat } = useStore();
   const major = getMajor(course.majorId);
   const cat = getCat(major, course.catId);
   const Icon = major ? MAJOR_ICONS[major.icon] : IcCar;

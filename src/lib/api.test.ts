@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, apiUrl, cookieValue, CSRF_COOKIE } from "./api";
+import { ApiError, api, apiPaged, apiUrl, cookieValue, CSRF_COOKIE } from "./api";
 
 const OK = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });
 const FAIL = (status: number, error: Record<string, unknown>) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
@@ -32,6 +32,26 @@ describe("api client", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/auth/me", expect.objectContaining({ method: "GET", credentials: "same-origin" }));
     const [, init] = fetchMock.mock.calls[0]!;
     expect((init as RequestInit).headers).not.toHaveProperty("x-csrf-token"); // safe methods: no CSRF header
+  });
+
+  it("apiPaged returns the page's items together with its pagination meta", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: "a" }, { id: "b" }], meta: { page: 2, pageSize: 2, total: 41, totalPages: 21 } }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await apiPaged<{ id: string }>("users", { query: { page: 2, pageSize: 2 } })).toEqual({
+      items: [{ id: "a" }, { id: "b" }],
+      meta: { page: 2, pageSize: 2, total: 41, totalPages: 21 },
+    });
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/users?page=2&pageSize=2");
+    // a list without meta (or a non-array payload) falls back to a single-page meta instead of throwing
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(OK(["x"])));
+    expect((await apiPaged("catalog")).meta).toEqual({ page: 1, pageSize: 1, total: 1, totalPages: 1 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(OK({ oops: true })));
+    expect(await apiPaged("catalog")).toEqual({ items: [], meta: { page: 1, pageSize: 0, total: 0, totalPages: 1 } });
+    // error envelopes still reject like `api`
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(FAIL(403, { code: "FORBIDDEN", message: "نه" })));
+    expect(await rejection(apiPaged("admin/reviews"))).toBeInstanceOf(ApiError);
   });
 
   it("attaches the CSRF double-submit token only to state-changing requests", async () => {

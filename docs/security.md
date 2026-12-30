@@ -27,7 +27,7 @@ performs the comprehensive review and lists the verification results.
 - `TRUST_PROXY=true` is required in production so client IPs are trusted for rate limiting.
 - CSP directives for SpotPlayer hosts were derived from its official documentation and must be re-checked with real credentials.
 - Docker/Compose files are validated by CI on GitHub runners; the sandbox used for development had no Docker daemon.
-- The wallet shown in the approved dashboard is still a client-side placeholder until Phase 5 (no money moves); the admin panel is still the approved mock until Phase 6 (only its gate is real).
+- The wallet shown in the approved dashboard is still a client-side placeholder until Phase 5 (no money moves); the admin panel's users/courses/reviews tabs are real since Phase 2, the rest waits for Phases 4–6.
 - SMS (Kavenegar) and SMTP are real adapters but have **not** been exercised against live accounts (no credentials): 🟡.
 
 ## Phase 1 — authentication and identity controls (implemented and tested)
@@ -50,3 +50,18 @@ performs the comprehensive review and lists the verification results.
 | **Logging**: OTP codes never logged; the dev "console" SMS provider writes to stderr only (refused in production); pino serializers omit headers/cookies/bodies | `sms.service.ts`, `logging.module.ts` | manual (log inspection) |
 | **Production hardening extended**: real SMS provider + API key, SMTP, `https://` `PUBLIC_WEB_URL`, distinct MFA/PII keys, Redis, `TRUST_PROXY` — all enforced at boot | `config/env.ts` | `env.test.ts` (8 tests) |
 | Frontend never sees the session token (HttpOnly); API base is same-origin (Vite proxy / nginx) | `src/lib/api.ts`, `src/lib/auth.tsx` | `api.test.ts`, browser E2E (see `docs/testing.md`) |
+
+## Phase 2 — catalog, learning and reviews (implemented and tested)
+
+| Control | Where | Verified by |
+| --- | --- | --- |
+| **Catalog visibility**: drafts, archived courses and inactive majors are never returned by public routes; `GET /courses/:id` yields drafts only to a staff session with `content.read` | `catalog.service.ts` (`VISIBLE_COURSE`) | `learning.integration.test.ts` |
+| **Enrolment gate**: priced courses return `402` instead of a free enrolment (paid access exists only through the Phase 5 checkout); paid enrolments cannot be cancelled by the student | `learning.service.ts` | same |
+| **Server-computed progress**: the client only reports a position; completion needs a credible position (≤ duration + 60 s) and ≥ 90 % of the duration, positions are clamped, `completedAt` never reopens; `progressPct` is derived, never accepted from the client | `learning.service.ts` | same |
+| **Review integrity**: only enrolled students review, one review per student/course, 10 submissions per hour, every (re)submission returns to `PENDING`, only approved reviews are public and counted in ratings; rejection requires a reason | `learning.service.ts`, `ratelimit.service.ts` | same |
+| **Content permissions**: every `/content/*` route requires `content.manage`; enrolment/review administration requires `enrollments.manage` / `reviews.moderate`; students and editors are rejected (`403`) | `content.controller.ts`, `learning.admin.controller.ts`, `auth.guard.ts` | same |
+| **Update semantics**: partial update schemas carry no defaults (omitting `sortOrder` keeps the stored value); immutable keys (`id`, parent, slug) are ignored on update | `packages/shared`, `content.service.ts` | same |
+| **Integrity constraints** in the database (rating range, comment length, progress range, non-negative prices/durations) stop bad data even if a code path is missed | `migrations/20261230001000_integrity_constraints` | same (direct writes rejected) |
+| **Key loss / corrupted sealed data degrades instead of failing**: a phone/e-mail that cannot be opened with `FIELD_ENCRYPTION_KEY` yields `null` for that row (logged by user id, never the value) rather than a 500 for the whole list; cipher failures are a typed `FieldCipherError` | `crypto/field-cipher.ts`, `users/users.service.ts` | `staff-auth.integration.test.ts`, `crypto/field-cipher.test.ts` |
+| Atomic replacement of a course's item list and manual enrolment / status changes are audited | `content.service.ts`, `learning.service.ts`, `audit.service.ts` | same |
+| Frontend never trusts itself for progress or moderation: the course page shows only server-approved reviews, statuses come from `GET /me/reviews` and `GET /me/enrollments` | `src/pages/Courses.tsx`, `src/pages/Dashboard.tsx`, `src/lib/store.tsx` | browser E2E (see `docs/testing.md`) |

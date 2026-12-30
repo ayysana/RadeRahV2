@@ -8,7 +8,7 @@ import request from "supertest";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createTestApp, resetDb } from "../../test/app.helper.js";
 import { AuditService } from "../audit/index.js";
-import { FieldCipher, MfaCipher, currentStep, totpAt } from "../crypto/index.js";
+import { FieldCipher, MfaCipher, currentStep, randomBase64Key, totpAt } from "../crypto/index.js";
 import { MailService, type MockMailProvider } from "../mail/index.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
@@ -418,6 +418,19 @@ describe("roles, permissions and administration", () => {
       mfaEnabled: true,
     });
     expect(JSON.stringify(list.body)).not.toContain("v1.");
+
+    // a row sealed with another key (key loss/rotation) must not break the whole list: no PII is
+    // shown for that row and the request still succeeds
+    const me = await api.get("/api/v1/auth/me").set("Cookie", cookieHeader(student));
+    const studentId = me.body.data.user.id as string;
+    const originalSeal = await prisma.user.findUniqueOrThrow({ where: { id: studentId }, select: { phone: true } });
+    await prisma.user.update({ where: { id: studentId }, data: { phone: new FieldCipher(randomBase64Key()).encrypt("+989120000001") } });
+    const degraded = await api.get("/api/v1/users?pageSize=50").set("Cookie", cookieHeader(admin));
+    expect(degraded.status).toBe(200);
+    expect(degraded.body.data.find((u: { id: string }) => u.id === studentId)).toMatchObject({ phone: null });
+    expect(JSON.stringify(degraded.body)).not.toContain("v1.");
+    await prisma.user.update({ where: { id: studentId }, data: { phone: originalSeal.phone } });
+    expect((await api.get("/api/v1/users?q=09120000001").set("Cookie", cookieHeader(admin))).body.data).toHaveLength(1);
     expect((await api.get("/api/v1/users?page=0").set("Cookie", cookieHeader(admin))).status).toBe(400);
   });
 

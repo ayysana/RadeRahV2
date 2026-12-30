@@ -49,6 +49,32 @@ the same plaintext always yields the same ciphertext for a key, so a **key rotat
 
 Migrations: `20261229221604_init_foundation`, `20261229225149_auth_identity`, `20261229225242_mfa_challenge_purpose`.
 
+## 4a. Phase 2 — catalog, learning and reviews
+
+| Table | Purpose / invariants |
+| --- | --- |
+| `majors` | Engineering majors (`id` slug PK, `title`, `en_title`, `icon`, `desc`, `sortOrder`, `isActive`). Inactive majors and their content disappear from the public catalog. |
+| `categories` | Specialisations under a major: `id = "<majorId>.<slug>"`, UNIQUE `(majorId, slug)`, `sortOrder`, `isActive`. Parent and slug are immutable. |
+| `courses` | `id` slug PK · `categoryId` (+ denormalised `majorId`) · `title`, descriptive columns, `link`, `art` (GENERIC/ELECTRICAL/PROPULSION), `price` (Rial, ≥ 0, CHECK), `status` (`DRAFT|PUBLISHED|ARCHIVED`), `publishedAt` (set once, kept forever), `sortOrder`, `spotCourseIds` (reserved for Phase 3). Indexes `(categoryId, status, sortOrder)` and `(majorId, status)`. Cannot be deleted while enrolments exist (application rule). |
+| `course_items` | Lessons inside a course: `kind` (`VIDEO|SESSION|FILE|QUIZ`), `durationSec` (CHECK ≥ 0), `externalUrl`, `isPublished`, `sortOrder` (UNIQUE per course — the list is replaced atomically), `spotItemId` (Phase 3). |
+| `enrollments` | UNIQUE `(userId, courseId)` · `status` (`ACTIVE|COMPLETED|CANCELLED`) · `source` (`MANUAL|ROOMIT|PAYMENT`) · `progressPct` (0…100, CHECK; **server-computed**) · `enrolledAt`, `completedAt`, `lastActivityAt`. |
+| `course_item_progress` | UNIQUE `(userId, itemId)` · `positionSec` / `maxPosition` (CHECK ≥ 0) · `completedAt` (permanent). `ON DELETE CASCADE` from users and items. |
+| `reviews` | UNIQUE `(userId, courseId)` (one review per student and course) · `rating` 1…5 (CHECK) · `comment` 5…1000 chars (CHECK) · `status` (`PENDING|APPROVED|REJECTED`) · `moderatedById/At`, `rejectReason`. Public lists and ratings use **approved** rows only. |
+
+Business rules enforced in the service layer and covered by tests: only published courses are visible/enrolable;
+priced courses do not enrol without a payment (until Phase 5); an item completes only when the reported position
+is credible (≤ duration + 60 s) **and** ≥ 90 % of the duration; an enrolment completes when all published items are
+complete; every review submission starts as `PENDING`.
+
+Migrations: `20261230000835_catalog_enrollment_reviews`, `20261230001000_integrity_constraints`
+(CHECK constraints `reviews_rating_range`, `reviews_comment_length`, `enrollments_progress_range`,
+`courses_price_non_negative`, `course_items_duration_non_negative`, `course_item_progress_non_negative` — hand-written
+SQL, invisible to `prisma migrate diff`), `20261230001100_course_timestamps`.
+
+Seeds: `prisma/seed/reference-catalog.ts` holds the approved catalog verbatim (7 majors, 33 categories, the two
+published courses) and is inserted by both seed modes; `seedDemoContent` adds (development only) three demo items
+per course, enrolments and one approved + one pending review for the demo student.
+
 ## 5. Transactions
 
 `PrismaService.transaction(fn, { isolationLevel, timeout, maxWait })` runs an interactive transaction
