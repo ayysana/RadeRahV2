@@ -5,13 +5,35 @@
  * Demo content = development-only sample accounts/progress (never in production, never staff).
  */
 import { FieldCipher } from "../../src/crypto/field-cipher.js";
-import { REFERENCE_CATS, REFERENCE_COURSES, REFERENCE_MAJORS } from "./reference-catalog.js";
+import {
+  REFERENCE_AUTO_TOPICS,
+  REFERENCE_CATS,
+  REFERENCE_COURSES,
+  REFERENCE_MAJORS,
+} from "./reference-catalog.js";
 import { REFERENCE_ARTICLES } from "./reference-articles.js";
+import {
+  REFERENCE_FILE_CATEGORY,
+  REFERENCE_FILE_FORMAT,
+  REFERENCE_FILE_MIME,
+  REFERENCE_FILES,
+  readReferenceFile,
+} from "./reference-files.js";
 import { readingMinutesOf, wordCountOf } from "../../src/library/library.service.js";
+import { StorageService } from "../../src/storage/storage.service.js";
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
 
 export async function seedReferenceContent(prisma: PrismaClient): Promise<Record<string, number>> {
-  const created = { majors: 0, categories: 0, courses: 0, articles: 0 };
+  const created = { majors: 0, categories: 0, courses: 0, articles: 0, autoTopics: 0 };
+
+  // the topics of «دوره‌های تخصصی خودرو» — inserted once, never overwritten (staff edits win afterwards)
+  for (const t of REFERENCE_AUTO_TOPICS) {
+    if (await prisma.autoTopic.findUnique({ where: { id: t.id } })) continue;
+    await prisma.autoTopic.create({
+      data: { id: t.id, title: t.title, desc: t.desc ?? "", sortOrder: t.sortOrder, isActive: true },
+    });
+    created.autoTopics += 1;
+  }
 
   // the approved magazine articles — inserted once, never overwritten (staff edits win afterwards)
   for (const a of REFERENCE_ARTICLES) {
@@ -91,6 +113,59 @@ export async function seedReferenceContent(prisma: PrismaClient): Promise<Record
     created.courses++;
   }
   return created;
+}
+
+/**
+ * The four real educational packages (see reference-files.ts): each stored once through the
+ * platform's storage service — the same object store and download route as every staff upload —
+ * and inserted once (by id; staff edits are never overwritten). Re-running only restores the
+ * bytes of a bundled object that went missing from the storage backend.
+ *
+ * `memory` keeps objects in the API process, so a seed in another process cannot persist them:
+ * the rows are skipped there (use STORAGE_DRIVER=local or s3), nothing half-working is created.
+ */
+export async function seedReferenceFiles(
+  prisma: PrismaClient,
+  storage: Pick<StorageService, "driver" | "put" | "exists">,
+): Promise<Record<string, number>> {
+  const out = { files: 0, objectsRestored: 0, skipped: 0 };
+  if (storage.driver === "memory") {
+    console.warn(
+      "reference files: STORAGE_DRIVER=memory keeps objects in the API process only — the four packages are not seeded here; use STORAGE_DRIVER=local (laptop) or s3",
+    );
+    out.skipped = REFERENCE_FILES.length;
+    return out;
+  }
+  for (const ref of REFERENCE_FILES) {
+    const key = StorageService.keyFor(ref.sha256, "zip");
+    const existing = await prisma.storedFile.findUnique({ where: { id: ref.id } });
+    if (existing) {
+      if (existing.storageKey === key && !(await storage.exists(key))) {
+        await storage.put(key, await readReferenceFile(ref), REFERENCE_FILE_MIME);
+        out.objectsRestored += 1;
+      }
+      continue;
+    }
+    const body = await readReferenceFile(ref);
+    await storage.put(key, body, REFERENCE_FILE_MIME);
+    await prisma.storedFile.create({
+      data: {
+        id: ref.id,
+        title: ref.title,
+        description: ref.description,
+        category: REFERENCE_FILE_CATEGORY,
+        format: REFERENCE_FILE_FORMAT,
+        fileName: ref.fileName,
+        mimeType: REFERENCE_FILE_MIME,
+        sizeBytes: body.length,
+        sha256: ref.sha256,
+        storageKey: key,
+        visibility: "PUBLIC",
+      },
+    });
+    out.files += 1;
+  }
+  return out;
 }
 
 /**

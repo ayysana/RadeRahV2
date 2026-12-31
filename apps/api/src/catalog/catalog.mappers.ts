@@ -1,12 +1,14 @@
-import type {
-  CatDto,
-  CourseDto,
-  CourseItemDto,
-  EnrollmentStatus,
-  MajorDto,
-  RatingAgg,
+import {
+  type AutoTopicDto,
+  type CatDto,
+  type CourseDto,
+  type CourseItemDto,
+  type EnrollmentStatus,
+  type MajorDto,
+  type RatingAgg,
+  roomitHostAllowed,
 } from "@raderah/shared";
-import type { Category, Course, CourseItem, CourseItemProgress, Major } from "../generated/prisma/client.js";
+import type { AutoTopic, Category, Course, CourseItem, CourseItemProgress, Major } from "../generated/prisma/client.js";
 import type { PrismaService } from "../prisma/prisma.service.js";
 
 export type StudentCounts = Record<string, number>;
@@ -72,12 +74,33 @@ export async function ratingsFor(
   );
 }
 
+/**
+ * Who may see the Roomit link: staff (the editor must be able to change it) and the signed-in learner
+ * for their own ACTIVE/COMPLETED enrolment. Every other caller — the public catalog, an anonymous
+ * course page, a cancelled enrolment — gets an empty `link` and only `hasLink`.
+ */
+export const maySeeLink = (
+  enrollment: { status: EnrollmentStatus } | null | undefined,
+  includeLink: boolean,
+): boolean =>
+  includeLink ||
+  (!!enrollment && (enrollment.status === "ACTIVE" || enrollment.status === "COMPLETED"));
+
+/**
+ * The link a caller may use: only for the people `maySeeLink` allows, and only when it passes the
+ * deployment's Roomit host allow-list (legacy or hand-edited data is not trusted on read either).
+ */
+export const visibleLink = (course: Course, maySee: boolean, allowedHosts: string): string =>
+  maySee && roomitHostAllowed(course.link, allowedHosts) ? course.link : "";
+
 export function toCourseDto(
   course: Course,
   rating: RatingAgg | undefined,
   studentCount: number,
   enrollment: { status: EnrollmentStatus; progressPct: number } | null = null,
+  opts: { includeLink?: boolean; allowedHosts?: string } = {},
 ): CourseDto {
+  const maySee = maySeeLink(enrollment, opts.includeLink === true);
   return {
     id: course.id,
     title: course.title,
@@ -89,7 +112,9 @@ export function toCourseDto(
     provider: course.provider,
     certificate: course.certificate,
     platform: course.platform,
-    link: course.link,
+    // the meeting URL is private to the people allowed above; everybody else only learns whether one exists
+    link: visibleLink(course, maySee, opts.allowedHosts ?? ""),
+    hasLink: !!course.link,
     art: course.art,
     intro: course.intro,
     outcomes: course.outcomes,
@@ -104,3 +129,15 @@ export function toCourseDto(
     enrollment,
   };
 }
+
+/** An automotive topic; `course` is filled only when the linked course is visible to students. */
+export const toAutoTopicDto = (t: AutoTopic, course: AutoTopicDto["course"] | null): AutoTopicDto => ({
+  id: t.id,
+  title: t.title,
+  desc: t.desc,
+  sortOrder: t.sortOrder,
+  isActive: t.isActive,
+  courseId: t.courseId,
+  course,
+  updatedAt: t.updatedAt.toISOString(),
+});

@@ -17,7 +17,7 @@ export const toEduFile = (f: FileDto): EduFile & { visibility: FileVisibility; c
   desc: f.description,
   category: f.category as FileCat,
   format: f.format as FileFormat,
-  size: f.sizeBytes > 0 ? `${num(Number((f.sizeBytes / 1024 / 1024).toFixed(1)))} مگابایت` : undefined,
+  size: fileSizeLabel(f.sizeBytes),
   /* every download goes through the API: stored files stream, external links 302 there and
    * restricted files check the enrolment — never a raw storage or external URL in the browser */
   url: apiPath(`files/${f.id}/download`),
@@ -97,4 +97,14 @@ export const uploadQuery = (f: EduFile, fileName: string, visibility?: FileUploa
   courseId,
 });
 
-export const sizeLabel = (bytes: number) => `${num(Number((bytes / 1024 / 1024).toFixed(1)))} مگابایت`;
+/** human size with the unit that fits (bytes / KB / MB) — a 250 KB package is not "0 MB" */
+export const fileSizeLabel = (bytes: number): string | undefined => {
+  if (!bytes || bytes <= 0) return undefined;
+  if (bytes < 1024) return `${fa(bytes)} بایت`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${fa(kb.toFixed(1).replace(/\.0$/, ""))} کیلوبایت`;
+  const mb = bytes / 1024 / 1024;
+  // one decimal below 10 MB (۲٫۵), whole megabytes above
+  return `${fa(mb < 10 ? mb.toFixed(1).replace(/\.0$/, "") : Math.round(mb))} مگابایت`;
+};
+export const sizeLabel = fileSizeLabel;

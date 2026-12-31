@@ -26,6 +26,7 @@ import {
   IcMsg, IcNews, IcOut, IcPlus, IcShield, IcTrash, IcUsers, IcX, Modal, Stars,
 } from "../lib/ui";
 import { AuditTab, EnrolmentsTab, FinanceTab, LicencesTab, MessagesTab, NotificationsTab, OverviewTab, SettingsTab } from "./admin/Tabs";
+import AutoTopicsPanel from "./admin/AutoTopicsPanel";
 
 type Tab = "overview" | "users" | "courses" | "files" | "articles" | "reviews" | "enrolments" | "licences" | "finance" | "settings" | "audit" | "messages" | "notifications";
 /** the permission a staff member needs to see a tab (the API re-checks every route) */
@@ -398,7 +399,8 @@ export default function Admin() {
               </div>
               <p className="rounded-xl border border-slate-800 bg-ink2/50 p-4 text-xs leading-6 text-slate-500">
                 دوره‌های «منتشرشده» بلافاصله در سایت دیده می‌شوند؛ «پیش‌نویس» و «بایگانی» فقط در همین پنل نمایش داده می‌شوند.
-                لینک رومیت را در فیلد «لینک ثبت‌نام» قرار دهید تا دکمهٔ ورود به کلاس فعال شود. دوره‌ای که ثبت‌نام دارد قابل حذف نیست.
+                لینک کلاس رومیت را در فیلد «لینک کلاس در رومیت» قرار دهید؛ این لینک فقط برای ثبت‌نام‌شدگان فعال دوره نشان داده می‌شود و در
+                پاسخ‌های عمومی (کاتالوگ، صفحهٔ دوره برای بازدیدکننده) هرگز منتشر نمی‌شود. تا ثبت لینک، جای آن «به‌زودی» است. دوره‌ای که ثبت‌نام دارد قابل حذف نیست.
               </p>
               <div className="space-y-3">
                 {adminCourses.map((c) => {
@@ -412,8 +414,8 @@ export default function Admin() {
                       <div className="min-w-0 flex-1">
                         <p className="font-black text-slate-100">{c.title}</p>
                         <p className="text-[11px] text-slate-500">
-                          {c.instructor} · {fa(c.hours)} ساعت · {c.provider} · {c.price > 0 ? `${fa(c.price)} تومان` : "رایگان"}
-                          {c.link ? " · لینک رومیت ثبت شده" : " · بدون لینک رومیت"}
+                          {c.instructor} · {fa(c.hours)} ساعت · {c.provider} · {c.price > 0 ? `${fa(c.price)} تومان` : "بدون قیمت اعلام‌شده"}
+                          {c.hasLink ? " · لینک کلاس رومیت ثبت شده" : " · لینک کلاس: به‌زودی"}
                         </p>
                       </div>
                       <button onClick={() => setLessonsFor(c)} className="cursor-pointer rounded-lg border border-slate-700 p-2 text-slate-400 transition hover:border-turq hover:text-turq" title="درس‌ها">
@@ -432,6 +434,9 @@ export default function Admin() {
                   <p className="rounded-xl border border-dashed border-slate-700 p-10 text-center text-slate-500">دوره‌ای ثبت نشده.</p>
                 )}
               </div>
+
+              {/* حوزه‌های دوره‌های تخصصی خودرو (خانه و /auto) — از پایگاه داده */}
+              <AutoTopicsPanel courses={adminCourses} toast={toast} canManage={(ROLE_PERMISSIONS[role] as readonly Permission[]).includes("content.manage")} />
             </div>
           )}
 
@@ -625,7 +630,7 @@ export default function Admin() {
                 <input value={courseForm.hours} onChange={(e) => setCourseForm({ ...courseForm, hours: +e.target.value || 0 })} className="inp" dir="ltr" inputMode="numeric" />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-xs font-bold text-slate-400">قیمت (تومان — ۰ یعنی رایگان)</span>
+                <span className="mb-1.5 block text-xs font-bold text-slate-400">قیمت (تومان — ۰ یعنی هنوز اعلام نشده و ثبت‌نام بدون پرداخت انجام می‌شود)</span>
                 <input value={courseForm.price} onChange={(e) => setCourseForm({ ...courseForm, price: +e.target.value.replace(/[^\d]/g, "") || 0 })} className="inp" dir="ltr" inputMode="numeric" />
               </label>
               <label className="block">
@@ -652,8 +657,8 @@ export default function Admin() {
               <input value={courseForm.spotIdsText} onChange={(e) => setCourseForm({ ...courseForm, spotIdsText: e.target.value })} className="inp" dir="ltr" placeholder="5d2ee35bcddc092a304ae5eb" />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-xs font-bold text-slate-400">لینک ثبت‌نام رومیت (خالی = در انتظار لینک)</span>
-              <input value={courseForm.link} onChange={(e) => setCourseForm({ ...courseForm, link: e.target.value })} className="inp" dir="ltr" placeholder="https://roomit.ir/…" />
+              <span className="mb-1.5 block text-xs font-bold text-slate-400">لینک کلاس در رومیت (خالی = «به‌زودی» — فقط برای ثبت‌نام‌شدگان فعال نمایش داده می‌شود)</span>
+              <input value={courseForm.link} onChange={(e) => setCourseForm({ ...courseForm, link: e.target.value })} className="inp" dir="ltr" placeholder="https://…" />
             </label>
             <label className="block">
               <span className="mb-1.5 block text-xs font-bold text-slate-400">معرفی دوره</span>

@@ -4,7 +4,7 @@
  * The seed only guarantees this baseline exists (upsert by natural key, existing rows are never
  * overwritten); day-to-day edits happen in the admin panel.
  */
-import type { CourseUpsertInput, MajorUpsertInput } from "@raderah/shared";
+import type { AutoTopicUpsertInput, CourseUpsertInput, MajorUpsertInput } from "@raderah/shared";
 
 export interface ReferenceCourse extends CourseUpsertInput {
   art: "ELECTRICAL" | "PROPULSION" | "GENERIC";
@@ -105,6 +105,11 @@ export const REFERENCE_CATS: Record<string, { slug: string; title: string; desc:
       title: "اینترنت اشیا",
       desc: "سامانه‌های نهفته، سنسورها و اتصال هوشمند تجهیزات به شبکه.",
     },
+    {
+      slug: "misc",
+      title: "سایر حوزه‌های مرتبط",
+      desc: "شاخه‌های تخصصی دیگر مهندسی کامپیوتر که به‌تدریج فعال می‌شوند.",
+    },
   ],
   elec: [
     {
@@ -131,6 +136,11 @@ export const REFERENCE_CATS: Record<string, { slug: string; title: string; desc:
       slug: "hev",
       title: "سیستم‌های الکتریکی خودروهای هیبریدی و برقی",
       desc: "معماری الکتریکی خودروهای هیبریدی و تمام‌الکتریکی و باتری‌های قدرت.",
+    },
+    {
+      slug: "misc",
+      title: "سایر حوزه‌های مرتبط",
+      desc: "شاخه‌های تخصصی دیگر مهندسی برق که به‌تدریج فعال می‌شوند.",
     },
   ],
   mech: [
@@ -325,5 +335,63 @@ export const REFERENCE_COURSES: ReferenceCourse[] = [
     price: 0,
     status: "PUBLISHED",
     sortOrder: 10,
+  },
+];
+
+/** the approved topics of «دوره‌های تخصصی خودرو» (content update 2026-12-31); no course is linked yet → «به‌زودی» */
+export const REFERENCE_AUTO_TOPICS: AutoTopicUpsertInput[] = [
+  {
+    id: "design",
+    title: "طراحی خودرو",
+    desc: "فرآیند طراحی بدنه، شکل و استایل خودرو از ایده تا مدل نهایی.",
+    sortOrder: 0,
+  },
+  {
+    id: "ice",
+    title: "موتورهای احتراق داخلی",
+    desc: "طراحی، تحلیل و بهینه‌سازی موتورهای بنزینی و دیزلی.",
+    sortOrder: 10,
+  },
+  {
+    id: "hybrid-eng",
+    title: "موتورهای هیبریدی",
+    desc: "معماری پیشران‌های هیبریدی و منطق کارکرد آن‌ها.",
+    sortOrder: 20,
+  },
+  {
+    id: "ev",
+    title: "خودروهای الکتریکی",
+    desc: "اجزای خودروهای برقی، باتری‌ها و زیرساخت شارژ.",
+    sortOrder: 30,
+  },
+  {
+    id: "trans",
+    title: "سیستم انتقال قدرت",
+    desc: "گیربکس، دیفرانسیل و انتقال توان از موتور به چرخ.",
+    sortOrder: 40,
+  },
+  {
+    id: "susp",
+    title: "سیستم‌های تعلیق و فرمان",
+    desc: "ژئومتری شاسی، اجزای تعلیق و سیستم‌های فرمان.",
+    sortOrder: 50,
+  },
+  {
+    id: "autoelec",
+    title: "الکترونیک خودرو",
+    desc: "کنترلرهای ECU، سنسورها و شبکه‌های الکترونیکی خودرو.",
+    sortOrder: 60,
+  },
+  {
+    id: "parts",
+    title: "طراحی و تحلیل قطعات خودرو",
+    desc: "طراحی مهندسی قطعات و تحلیل استحکام و عملکرد آن‌ها.",
+    sortOrder: 70,
+  },
+  {
+    id: "manufact",
+    title: "صنایع خودروسازی",
+    desc: "خطوط تولید، مونتاژ و مدیریت کیفیت در صنعت خودرو.",
+    sortOrder: 80,
   },
 ];

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FILE_CATS, FILE_FORMATS, type FileFormat } from "../lib/learn";
+import { FILE_CATS } from "../lib/learn";
 import { ARTICLE_CATS, readingTime, type Article } from "../lib/articles";
 import { fa, jDate } from "../lib/data";
 import { useStore } from "../lib/store";
@@ -19,6 +19,7 @@ import { ArticleSchematic, ArticleWidget } from "../components/ArticleWidgets";
    مرکز یادگیری — ورودی بخش «فایل‌ها و مطالب آموزشی»
    ============================================================ */
 export function LearnHome() {
+  const { state } = useStore();
   return (
     <>
       <section className="dotgrid relative overflow-hidden pb-12 pt-28">
@@ -53,8 +54,9 @@ export function LearnHome() {
               </span>
               <h2 className="mt-5 font-display text-3xl text-slate-50 transition group-hover:text-turq">فایل‌های آموزشی</h2>
               <p className="mt-3 leading-8 text-slate-400">
-                جزوه‌های آموزشی، فایل‌های PDF، کتاب‌ها و منابع درسی، اسلایدها، پروژه‌ها و نمونه‌تمرین‌ها؛
-                دسته‌بندی‌شده بر اساس رشته و قابل دانلود.
+                {state.files.length > 0
+                  ? `بسته‌های مقاله و منابع تخصصی مهندسی با متن، تصویر و فهرست منابع؛ ${fa(state.files.length)} فایل همین حالا قابل دانلود است و فایل‌های تازه به‌تدریج اضافه می‌شود.`
+                  : "جزوه‌های آموزشی، فایل‌های PDF، کتاب‌ها و منابع درسی، اسلایدها، پروژه‌ها و نمونه‌تمرین‌ها؛ دسته‌بندی‌شده بر اساس رشته و قابل دانلود."}
               </p>
               <div className="mt-5 flex flex-wrap gap-2">
                 {FILE_CATS.map((cat) => (
@@ -107,7 +109,7 @@ export function LearnHome() {
    فایل‌های آموزشی — دسته‌بندی، جست‌وجو و دانلود
    ============================================================ */
 export function LearnFiles() {
-  const { state } = useStore();
+  const { state, libraryStatus, libraryError, refreshLibrary } = useStore();
   const [cat, setCat] = useState<string>("all");
   const [format, setFormat] = useState<string>("all");
   const [q, setQ] = useState("");
@@ -122,6 +124,11 @@ export function LearnFiles() {
     });
   }, [state.files, cat, format, q]);
 
+  /* کتابخانه از سرور می‌آید (GET /files): تا بارگذاری تمام نشود اسکلت‌نما، در خطا پیام و دکمهٔ تلاش دوباره */
+  const loading = (libraryStatus === "idle" || libraryStatus === "loading") && state.files.length === 0;
+  const failed = libraryStatus === "error" && state.files.length === 0;
+  const hasFiles = state.files.length > 0;
+
   return (
     <>
       <section className="dotgrid relative overflow-hidden pb-12 pt-28">
@@ -133,50 +140,73 @@ export function LearnFiles() {
               فایل‌های <span className="text-turq">آموزشی</span>
             </h1>
             <p className="mt-4 max-w-2xl leading-8 text-slate-400">
-              جزوه‌ها، کتاب‌ها، اسلایدهای درسی و منابع تخصصی مهندسی؛ دسته‌بندی‌شده و قابل جست‌وجو.
-              فایل‌های واقعی این بخش به‌زودی منتشر می‌شود.
+              {hasFiles
+                ? "جزوه‌ها، بسته‌های مقاله و منابع تخصصی مهندسی؛ دسته‌بندی‌شده، قابل جست‌وجو و رایگان قابل دانلود."
+                : "جزوه‌ها، کتاب‌ها، اسلایدهای درسی و منابع تخصصی مهندسی؛ دسته‌بندی‌شده و قابل جست‌وجو. فایل‌های واقعی این بخش به‌زودی منتشر می‌شود."}
             </p>
+            {hasFiles && (
+              <p className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-500">
+                <span className="rounded-full bg-turq/12 px-3 py-1 font-black text-turq">{fa(state.files.length)} فایل در دسترس</span>
+                <span>· دانلود مستقیم و بدون ثبت‌نام</span>
+              </p>
+            )}
           </Reveal>
 
-          {/* فیلترها */}
-          <Reveal delay={120}>
-            <div className="mt-8 space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <div className="relative flex-1">
-                  <IcSearch className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder="جست‌وجو در فایل‌ها…"
-                    className="inp pr-10"
-                  />
+          {/* فیلترها — فقط وقتی فایلی هست معنا دارند */}
+          {hasFiles && (
+            <Reveal delay={120}>
+              <div className="mt-8 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <div className="relative flex-1">
+                    <IcSearch className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      placeholder="جست‌وجو در فایل‌ها…"
+                      className="inp pr-10"
+                    />
+                  </div>
+                  <select value={format} onChange={(e) => setFormat(e.target.value)} className="inp cursor-pointer sm:w-44" aria-label="قالب فایل">
+                    <option value="all">همهٔ قالب‌ها</option>
+                    {[...new Set(state.files.map((f) => f.format))].map((f) => <option key={f} value={f}>{f}</option>)}
+                  </select>
                 </div>
-                <select value={format} onChange={(e) => setFormat(e.target.value)} className="inp cursor-pointer sm:w-44">
-                  <option value="all">همهٔ قالب‌ها</option>
-                  {FILE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
+                <div className="flex flex-wrap gap-2">
+                  {[{ id: "all", title: "همهٔ دسته‌ها" }, ...FILE_CATS.filter((c) => state.files.some((f) => f.category === c)).map((c) => ({ id: c, title: c }))].map((fl) => (
+                    <button
+                      key={fl.id}
+                      onClick={() => setCat(fl.id)}
+                      className={`cursor-pointer rounded-full border px-4 py-1.5 text-xs font-black transition ${
+                        cat === fl.id ? "border-turq bg-turq/12 text-turq" : "border-slate-700 text-slate-400 hover:border-slate-500"
+                      }`}
+                    >
+                      {fl.title}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {[{ id: "all", title: "همهٔ دسته‌ها" }, ...FILE_CATS.map((c) => ({ id: c, title: c }))].map((fl) => (
-                  <button
-                    key={fl.id}
-                    onClick={() => setCat(fl.id)}
-                    className={`cursor-pointer rounded-full border px-4 py-1.5 text-xs font-black transition ${
-                      cat === fl.id ? "border-turq bg-turq/12 text-turq" : "border-slate-700 text-slate-400 hover:border-slate-500"
-                    }`}
-                  >
-                    {fl.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </Reveal>
+            </Reveal>
+            )}
         </div>
       </section>
 
       <section className="pb-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          {list.length === 0 ? (
+          {failed ? (
+            <Reveal>
+              <div className="rounded-2xl border border-coral/40 bg-coral/5 p-10 text-center sm:p-14">
+                <h3 className="font-display text-2xl text-slate-100">بارگذاری فایل‌ها ممکن نشد</h3>
+                <p className="mx-auto mt-2 max-w-md text-sm leading-7 text-slate-400">{libraryError ?? "ارتباط با سرور برقرار نشد."}</p>
+                <button onClick={() => void refreshLibrary()} className="btn-turq mt-6">تلاش دوباره</button>
+              </div>
+            </Reveal>
+          ) : loading ? (
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="در حال بارگذاری فایل‌ها">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-56 animate-pulse rounded-2xl border border-slate-800 bg-ink2/60" />
+              ))}
+            </div>
+          ) : list.length === 0 ? (
             <Reveal>
               <div className="rounded-2xl border border-dashed border-slate-700 bg-ink2/50 p-10 text-center sm:p-14">
                 <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-slate-800 text-slate-400">
@@ -191,7 +221,10 @@ export function LearnFiles() {
                     : "فیلترها را عوض کن یا عبارت دیگری جست‌وجو کن."}
                 </p>
                 <div className="mt-6 flex flex-wrap justify-center gap-3">
-                  <Link to="/contact" className="btn-turq">پیگیری انتشار منابع</Link>
+                  {state.files.length > 0 && (
+                    <button onClick={() => { setCat("all"); setFormat("all"); setQ(""); }} className="btn-turq">پاک‌کردن فیلترها</button>
+                  )}
+                  <Link to="/contact" className="btn-ghost">پیگیری انتشار منابع</Link>
                   <Link to="/learn/articles" className="btn-ghost">دیدن مقالات آموزشی</Link>
                 </div>
               </div>
@@ -208,14 +241,15 @@ export function LearnFiles() {
                       <span className="rounded-lg bg-ink px-2.5 py-1 text-[10px] font-black text-slate-400">{f.format}</span>
                     </div>
                     <h3 className="mt-3.5 text-sm font-black leading-6 text-slate-100">{f.title}</h3>
-                    <p className="mt-1.5 line-clamp-2 text-xs leading-6 text-slate-400">{f.desc}</p>
+                    <p className="mt-1.5 line-clamp-3 text-xs leading-6 text-slate-400">{f.desc}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500">
                       <span className="rounded-full bg-pine/60 px-2.5 py-1 font-bold text-turq">{f.category}</span>
                       {f.size && <span>{f.size}</span>}
                       <span>{jDate(f.createdAt)}</span>
                     </div>
+                    {/* دانلود از مسیر API (files/:id/download): فایل‌های ذخیره‌شده استریم می‌شوند و دسترسی فایل‌های محدود همین‌جا بررسی می‌شود */}
                     <div className="mt-auto pt-4">
-                      <a href={f.url} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center text-xs">
+                      <a href={f.url} download rel="noreferrer" className="btn-turq w-full justify-center text-xs">
                         <IcDownload className="h-4 w-4" />
                         دانلود
                       </a>

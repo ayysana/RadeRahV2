@@ -11,11 +11,13 @@ import {
   type MajorDto,
   type MajorUpdateInput,
   type MajorUpsertInput,
+  roomitHostAllowed,
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
 import { toCatDto, toItemDto, toMajorDto } from "../catalog/catalog.mappers.js";
 import { CatalogService } from "../catalog/catalog.service.js";
-import { conflict, notFound } from "../common/index.js";
+import { AppConfigService } from "../config/index.js";
+import { conflict, invalid, notFound } from "../common/index.js";
 import { PrismaService } from "../prisma/index.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { PrincipalUser, RequestInfo } from "../auth/principal.js";
@@ -31,7 +33,18 @@ export class ContentService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     private readonly catalog: CatalogService,
     private readonly audit: AuditService,
+    @Inject(AppConfigService) private readonly config: Pick<AppConfigService, "env">,
   ) {}
+
+  /**
+   * A Roomit link is already an absolute http(s) URL (schema); with ROOMIT_ALLOWED_HOSTS configured it
+   * must also sit on one of those hosts — a mistyped or foreign link is refused here instead of
+   * silently staying invisible to learners later.
+   */
+  private assertRoomitHost(link: string | undefined): void {
+    if (link === undefined || roomitHostAllowed(link, this.config.env.ROOMIT_ALLOWED_HOSTS)) return;
+    throw invalid("لینک رومیت باید به دامنهٔ مجاز پلتفرم اشاره کند.", { link: "دامنهٔ این لینک در فهرست مجاز رومیت نیست" });
+  }
 
   private log(
     action: string,
@@ -197,7 +210,8 @@ export class ContentService {
       this.prisma.course.count({ where }),
       this.prisma.course.findMany({ where, skip, take, orderBy: [{ createdAt: "desc" }, { id: "asc" }] }),
     ]);
-    const items = await this.catalog.withAggregates(rows);
+    // the staff list feeds the editor: the Roomit link is needed there to change it
+    const items = await this.catalog.withAggregates(rows, true);
     return {
       items,
       meta: {
@@ -223,6 +237,7 @@ export class ContentService {
   async createCourse(input: CourseUpsertInput, actor: PrincipalUser, req: RequestInfo): Promise<CourseDto> {
     const { catId, ...rest } = input;
     void catId;
+    this.assertRoomitHost(rest.link);
     const categoryId = await this.resolveCategory(input.majorId, input.catId);
     if (await this.prisma.course.findUnique({ where: { id: input.id } }))
       throw conflict("دوره‌ای با این نشانی وجود دارد.");
@@ -281,6 +296,7 @@ export class ContentService {
       data.major = { connect: { id: majorId } };
     }
     if (patch.status === "PUBLISHED" && !course.publishedAt) data.publishedAt = new Date(); // first publication time is kept forever
+    if (patch.link !== undefined) this.assertRoomitHost(patch.link);
     const updated = await this.prisma.course.update({
       where: { id },
       data,
