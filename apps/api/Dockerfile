@@ -22,6 +22,7 @@ COPY packages/shared packages/shared
 COPY apps/api/tsconfig.json apps/api/tsconfig.build.json apps/api/prisma7.config.ts apps/api/
 COPY apps/api/prisma apps/api/prisma
 COPY apps/api/src apps/api/src
+COPY apps/api/scripts apps/api/scripts
 RUN npm run build -w @raderah/shared \
  && npm run db:generate -w @raderah/api \
  && npm run build -w @raderah/api
