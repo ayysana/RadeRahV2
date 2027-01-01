@@ -49,12 +49,17 @@ async function giveItems(courseId = COURSE_A, count = 2, durationSec = 1000) {
 }
 
 describe("catalog (public)", () => {
-  it("serves the approved reference content: 7 majors, 33 categories, 2 published courses", async () => {
+  it("serves the approved reference content: 7 majors, 35 categories, 2 published courses", async () => {
     const res = await api.get("/api/v1/catalog");
     expectStatus(res, 200);
     const { majors, courses } = res.body.data;
     expect(majors).toHaveLength(7);
-    expect(majors.reduce((s: number, m: { cats: unknown[] }) => s + m.cats.length, 0)).toBe(33);
+    // 33 branches + «سایر حوزه‌های مرتبط» under برق and کامپیوتر (content update 2026-12-31)
+    expect(majors.reduce((s: number, m: { cats: unknown[] }) => s + m.cats.length, 0)).toBe(35);
+    expect(majors.find((m: { id: string }) => m.id === "elec").cats.at(-1)).toMatchObject({ slug: "misc", title: "سایر حوزه‌های مرتبط", courseCount: 0 });
+    expect(majors.find((m: { id: string }) => m.id === "mech").cats.map((c: { slug: string }) => c.slug)).toEqual(
+      expect.arrayContaining(["auto", "prop", "oilgas", "petro", "misc"]),
+    );
     expect(majors.map((m: { id: string }) => m.id)).toEqual(["comp", "elec", "mech", "ind", "civ", "chem", "other"]);
     expect(courses).toHaveLength(2);
     const elec = majors.find((m: { id: string }) => m.id === "elec");

@@ -104,6 +104,24 @@ and re-seed.
 Object storage itself (S3-compatible: Garage, ArvanCloud, Liara, …) lives **outside** PostgreSQL: the
 database stores only the key and metadata. Backup therefore needs both (see §7).
 
+**The four real educational packages (content update 2026-12-31)** are `files` rows too
+(`prisma/seed/reference-files.ts`): ids `ref-starter-no-crank`, `ref-clutch-slip`, `ref-torque-vs-power`,
+`ref-why-12-volts` — `format ZIP`, `category خودرو`, `visibility PUBLIC`, content-addressed
+`storageKey uploads/<sha256[0:2]>/<sha256>.zip`. The seed stores the bundled bytes through `StorageService`
+first and inserts the row second; it inserts once (by id) and never overwrites staff edits. A re-seed only
+puts the bytes back when the object is missing from the storage backend (`objectsRestored`). With the
+in-memory driver the rows are **not** created (the objects could not survive the seeding process) — use
+`local` or `s3`.
+
+## 4f. Content update 2026-12-31 — `auto_topics`
+
+| `auto_topics` | The «دوره‌های تخصصی خودرو» topics (home page section and `/auto`), managed from the admin panel. `id` (slug, PK) · `title` (≤ 80) · `desc` (≤ 400) · `sortOrder` · `isActive` (hidden from the public list when false) · `courseId` (nullable FK → `courses`, `ON DELETE SET NULL`: deleting a course only unlinks the topic). `updatedAt` carries a DB default (`@updatedAt` needs it to avoid drift). Index `(sortOrder)`. |
+
+Migration `20261231130000_content_update_auto_topics_files` is additive only: creates `auto_topics`, replaces
+the `site.contactEmail` setting **only where it still holds the old default** `hello@raderah.ir` (a
+customised value is left as it is), and inserts the «سایر حوزه‌های مرتبط» reference branches under
+`elec` and `comp` with `ON CONFLICT DO NOTHING` (skipped when the major does not exist).
+
 ## 4d. Phase 5 — wallet ledger, orders, payments, invoices
 
 | Table | Purpose / invariants |
@@ -148,7 +166,12 @@ Statement timeout 30 s (`DATABASE_STATEMENT_TIMEOUT_MS`), query timeout 60 s.
   Staff accounts are never seeded: the first admin is created with `npm run admin:invite` (invitation link).
 - `SEED_MODE=production` inserts **reference content and settings only** — never demo users. With
   `NODE_ENV=production` any other mode is refused.
-- Always idempotent (upsert by natural key); CI verifies both modes on fresh databases.
+- Always idempotent (insert when missing by natural key; existing rows are never overwritten); CI verifies
+  both modes on fresh databases.
+- Content update 2026-12-31: the seed also inserts the automotive topics (`auto_topics`, 9 reference rows) and
+  the **four educational packages** (`seedReferenceFiles`: rows + bytes in the configured object storage;
+  skipped with the in-memory driver). `scripts/deploy.sh` runs the production seed after every migration
+  step, so new reference content reaches a deployment without a manual step.
 
 ## 7. Backup and restore
 

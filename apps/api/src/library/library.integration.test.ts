@@ -8,9 +8,17 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { ApiErrorCode } from "@raderah/shared";
 import { createTestApp, resetDb } from "../../test/app.helper.js";
 import { cookieHeader, createStaff, expectStatus, signInStudent, withSession, type Jar } from "../../test/http.helpers.js";
-import { seedReferenceContent } from "../../prisma/seed/content.js";
+import { seedReferenceContent, seedReferenceFiles } from "../../prisma/seed/content.js";
+import { REFERENCE_FILES, readReferenceFile } from "../../prisma/seed/reference-files.js";
+import { storageEnvSchema } from "../config/env.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
+import { StorageService } from "../storage/index.js";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import type { AppConfigService } from "../config/index.js";
 
 let app: NestExpressApplication;
 let api: ReturnType<typeof request>;
@@ -243,6 +251,80 @@ describe("files library", () => {
 
     expectStatus(await withSession(api.delete(`/api/v1/files/${second.body.data.id}`), editor).send(), 200);
     expect((await api.get(`/api/v1/files/${second.body.data.id}/download`).redirects(0)).status).toBe(404);
+    expect(await prisma.storedFile.count()).toBe(0);
+  });
+});
+
+describe("the four real educational packages (reference files)", () => {
+  const storageEnv = (overrides: Record<string, unknown>) =>
+    ({ env: { ...storageEnvSchema.parse({}), ...overrides } }) as unknown as Pick<AppConfigService, "env">;
+
+  it("the bundled packages match their registered sha256 and sizes", async () => {
+    expect(REFERENCE_FILES).toHaveLength(4);
+    for (const ref of REFERENCE_FILES) {
+      const body = await readReferenceFile(ref); // throws when the bytes on disk differ from the registry
+      expect(createHash("sha256").update(body).digest("hex")).toBe(ref.sha256);
+      expect(body.length).toBe(ref.sizeBytes);
+    }
+  });
+
+  it("seed: rows once, bytes in the storage backend, download returns the original bytes; re-running changes nothing", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "raderah-files-"));
+    const local = new StorageService(storageEnv({ STORAGE_DRIVER: "local", STORAGE_LOCAL_DIR: dir }));
+    const apiStorage = app.get(StorageService);
+    try {
+      expect(await seedReferenceFiles(prisma, local)).toEqual({ files: 4, objectsRestored: 0, skipped: 0 });
+      // the API of this test file runs on the in-memory driver: hand it the same objects a shared store would hold
+      for (const ref of REFERENCE_FILES) await apiStorage.put(StorageService.keyFor(ref.sha256, "zip"), await readReferenceFile(ref), "application/zip");
+
+      const list = await api.get("/api/v1/files?page=1&pageSize=100");
+      expectStatus(list, 200);
+      expect(list.body.data).toHaveLength(4);
+      expect(list.body.data.map((f: { id: string }) => f.id)).toEqual(expect.arrayContaining(REFERENCE_FILES.map((f) => f.id)));
+      expect(list.body.data[0]).toMatchObject({ format: "ZIP", mimeType: "application/zip", category: "خودرو", visibility: "PUBLIC", external: false, courseId: null });
+      expect(JSON.stringify(list.body)).not.toMatch(/storageKey|sha256|uploads\//); // internals stay internal
+
+      for (const ref of REFERENCE_FILES) {
+        const row = await prisma.storedFile.findUniqueOrThrow({ where: { id: ref.id } });
+        expect(row).toMatchObject({ title: ref.title, sizeBytes: ref.sizeBytes, sha256: ref.sha256, fileName: ref.fileName, visibility: "PUBLIC" });
+        // the bytes really sit in the local backend
+        const onDisk = await readFile(join(dir, row.storageKey!));
+        expect(createHash("sha256").update(onDisk).digest("hex")).toBe(ref.sha256);
+
+        // superagent has no binary parser for application/zip → read the raw bytes explicitly
+        const down = await api
+          .get(`/api/v1/files/${ref.id}/download`)
+          .buffer(true)
+          .parse((res, done) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => done(null, Buffer.concat(chunks)));
+          });
+        expectStatus(down, 200);
+        expect(createHash("sha256").update(down.body as Buffer).digest("hex")).toBe(ref.sha256); // byte-for-byte the uploaded package
+        expect(down.headers["content-type"]).toBe("application/zip");
+        expect(String(down.headers["content-disposition"])).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(ref.fileName)}`);
+      }
+      expect((await prisma.storedFile.findUniqueOrThrow({ where: { id: REFERENCE_FILES[0].id } })).downloadCount).toBe(1);
+
+      // idempotent: nothing is re-created, a staff edit is never overwritten, a lost object is restored
+      await prisma.storedFile.update({ where: { id: REFERENCE_FILES[0].id }, data: { title: "عنوان ویرایش‌شده توسط مدیر" } });
+      expect(await seedReferenceFiles(prisma, local)).toEqual({ files: 0, objectsRestored: 0, skipped: 0 });
+      expect((await prisma.storedFile.findUniqueOrThrow({ where: { id: REFERENCE_FILES[0].id } })).title).toBe("عنوان ویرایش‌شده توسط مدیر");
+      await local.delete((await prisma.storedFile.findUniqueOrThrow({ where: { id: REFERENCE_FILES[1].id } })).storageKey!);
+      expect(await seedReferenceFiles(prisma, local)).toEqual({ files: 0, objectsRestored: 1, skipped: 0 });
+      expect(await local.exists((await prisma.storedFile.findUniqueOrThrow({ where: { id: REFERENCE_FILES[1].id } })).storageKey!)).toBe(true);
+
+      // the category filter of the public page finds them
+      expect((await api.get("/api/v1/files?category=خودرو")).body.meta.total).toBe(4);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the in-memory driver cannot persist them (another process): skipped, no half-working rows", async () => {
+    const memory = new StorageService(storageEnv({ STORAGE_DRIVER: "memory" }));
+    expect(await seedReferenceFiles(prisma, memory)).toEqual({ files: 0, objectsRestored: 0, skipped: 4 });
     expect(await prisma.storedFile.count()).toBe(0);
   });
 });

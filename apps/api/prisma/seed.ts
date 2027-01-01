@@ -10,8 +10,10 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client.js";
+import { storageEnvSchema } from "../src/config/env.js";
 import { SettingsService } from "../src/settings/settings.service.js";
-import { seedReferenceContent, seedDemoContent } from "./seed/content.js";
+import { StorageService } from "../src/storage/storage.service.js";
+import { seedReferenceContent, seedReferenceFiles, seedDemoContent } from "./seed/content.js";
 
 const mode = (
   process.env.SEED_MODE ?? (process.env.NODE_ENV === "production" ? "production" : "development")
@@ -35,6 +37,12 @@ async function main(): Promise<void> {
 
   const reference = await seedReferenceContent(prisma);
   console.log("reference content:", reference);
+
+  // the four real educational packages: rows in the database + bytes in the configured object storage
+  // (s3 in production, the local directory driver on a laptop; skipped with the in-memory driver)
+  const storage = new StorageService({ env: storageEnvSchema.parse(process.env) } as never);
+  const files = await seedReferenceFiles(prisma, storage);
+  console.log("reference files:", files);
 
   if (mode === "development") {
     const demo = await seedDemoContent(prisma);

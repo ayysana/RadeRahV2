@@ -55,7 +55,8 @@ export const SETTING_DEFS = {
     label: "ایمیل تماس",
     schema: z.string().trim().email().max(200),
     isPublic: true,
-    defaultValue: "hello@raderah.ir",
+    // the support address (content update 2026-12-31); the migration replaces the old untouched default
+    defaultValue: "support@raderah.ir",
   },
   SITE_CONTACT_PHONE: {
     key: "site.contactPhone",

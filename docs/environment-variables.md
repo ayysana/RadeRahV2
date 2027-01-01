@@ -42,7 +42,8 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `SPOTPLAYER_WEB_DEVICES` | – | `1` | Web-player devices per licence (0–99). |
 | `SPOTPLAYER_TIMEOUT_MS` | – | `10000` | Outbound SpotPlayer call timeout (1000–60000). |
 | `SPOTX_MAX_PER_IP_PER_MINUTE` | – | `30` | Rate limit of the web-player cookie-sync route (`/api/v1/spotx`), per IP. |
-| `STORAGE_DRIVER` | – | `memory` | `memory` (development/tests; objects live in the API process) \| `s3`. Production: `s3` only. |
+| `STORAGE_DRIVER` | – | `memory` | `local` (directory on the machine — development on a laptop; uploads and the four reference packages survive restarts) \| `memory` (tests; objects live in the API process and the reference packages are not seeded) \| `s3`. Production: `s3` only. |
+| `STORAGE_LOCAL_DIR` | – | `.storage` | Directory of the `local` driver; relative paths resolve against the API working directory (`apps/api`). Never commit it (in `.gitignore`). |
 | `S3_ENDPOINT` | – | *(empty)* | S3-compatible service endpoint the API talks to (AWS default when empty). Production: `https://`, or a private-network `http://` endpoint (the compose service) **together with** `S3_PUBLIC_ENDPOINT`. |
 | `S3_PUBLIC_ENDPOINT` | – | *(empty)* | Exact `https://` origin presigned download links are signed for — the host browsers call (nginx `files.<domain>` → object store). Empty: links are signed for `S3_ENDPOINT` (development, same host). |
 | `S3_REGION` | – | `raderah` | Signing region — must equal the service's region (Garage `s3_region`). |
@@ -50,6 +51,7 @@ production also if it is insecure (the `env.ts` schema is the source of truth; t
 | `S3_FORCE_PATH_STYLE` | – | `true` | Path-style addressing (Garage and most S3-compatible services). |
 | `UPLOAD_MAX_MB` | – | `25` | Largest upload accepted through the API (raw body). If you raise it, raise nginx's `client_max_body_size` for `/api/v1/files/upload` too (`infra/nginx/snippets/locations.conf`, 26 MB by default). |
 | `DOWNLOAD_LINK_SECONDS` | – | `600` | Lifetime of signed download links. |
+| `ROOMIT_ALLOWED_HOSTS` | – | *(empty)* | Comma-separated hosts a course's Roomit classroom link may point to (exact host or a subdomain, e.g. `roomit.ir`). Empty: any absolute http(s) link (the schema minimum). Checked when staff save a link (`400`) and again before a link is handed to an enrolled learner (a disallowed one is never returned). |
 | `PAYMENT_PROVIDER` | – | `disabled` | `disabled` (online payments off; wallet still works) \| `zarinpal` \| `idpay` \| `fake` (development/tests only — **refused in production**). |
 | `PAYMENT_SANDBOX` | – | `false` | Gateways' sandbox mode. Refused in production (no sandbox payments on a live site). |
 | `ZARINPAL_MERCHANT_ID` | ✔ (secret) | *(empty)* | Required when `PAYMENT_PROVIDER=zarinpal`. |

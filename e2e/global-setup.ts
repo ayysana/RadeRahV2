@@ -48,7 +48,10 @@ function buildEnv(): NodeJS.ProcessEnv {
     SMS_PROVIDER: "console",
     MAIL_PROVIDER: "console",
     SPOTPLAYER_PROVIDER: "mock",
-    STORAGE_DRIVER: "memory",
+    // the local directory driver (a git-ignored e2e/.setup/storage) lets the setup seed the four reference
+    // packages the way a laptop does — the content journey downloads them through the real API
+    STORAGE_DRIVER: "local",
+    STORAGE_LOCAL_DIR: `${SETUP_DIR}/storage`,
     PAYMENT_PROVIDER: "fake",
     PAYMENT_SANDBOX: "true",
     LOG_LEVEL: "warn",
@@ -126,8 +129,24 @@ export default async function globalSetup(): Promise<void> {
         `BEGIN; SET LOCAL raderah.allow_maintenance = 'on'; TRUNCATE TABLE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE; COMMIT;`,
       );
     // @ts-expect-error — built JavaScript, typed locally
-    const { seedReferenceContent } = await import("../apps/api/dist/prisma/seed/content.js");
+    const seedModule = await import("../apps/api/dist/prisma/seed/content.js");
+    const { seedReferenceContent, seedReferenceFiles } = seedModule as {
+      seedReferenceContent(p: unknown): Promise<unknown>;
+      seedReferenceFiles(p: unknown, s: unknown): Promise<Record<string, number>>;
+    };
     await seedReferenceContent(prisma);
+    // the four reference educational packages: rows + bytes in the local storage the API will serve
+    // @ts-expect-error — built JavaScript, typed locally
+    const storageModule = await import("../apps/api/dist/src/storage/index.js");
+    const storage = new storageModule.StorageService({
+      env: {
+        STORAGE_DRIVER: "local",
+        STORAGE_LOCAL_DIR: env.STORAGE_LOCAL_DIR,
+        S3_BUCKET: "",
+        S3_REGION: "raderah",
+      },
+    } as never);
+    await seedReferenceFiles(prisma as never, storage);
     // a course the welcome bonus can afford: the purchase journey runs on real wallet money
     await prisma.course.update({ where: { id: CHEAP_COURSE }, data: { price: CHEAP_PRICE } });
   } finally {

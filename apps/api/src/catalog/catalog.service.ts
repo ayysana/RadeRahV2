@@ -7,6 +7,7 @@ import {
   type ReviewDto,
 } from "@raderah/shared";
 import { ApiError, notFound, pageMeta, skipTake } from "../common/index.js";
+import { AppConfigService } from "../config/index.js";
 import { PrismaService } from "../prisma/index.js";
 import type { Course, Prisma, Review } from "../generated/prisma/client.js";
 import { ratingsFor, toCourseDto, toMajorDto } from "./catalog.mappers.js";
@@ -36,7 +37,15 @@ export const toReviewDto = (r: Review, userName: string, courseTitle?: string): 
  */
 @Injectable()
 export class CatalogService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AppConfigService) private readonly config: Pick<AppConfigService, "env">,
+  ) {}
+
+  /** ROOMIT_ALLOWED_HOSTS of this deployment ("" = any absolute http(s) link) */
+  private get roomitHosts(): string {
+    return this.config.env.ROOMIT_ALLOWED_HOSTS;
+  }
 
   ratingsFor(courseIds: string[]): Promise<Record<string, { ratingAvg: number; ratingCount: number }>> {
     return ratingsFor(this.prisma, courseIds);
@@ -53,11 +62,11 @@ export class CatalogService {
     return Object.fromEntries(rows.map((r) => [r.courseId, r._count._all]));
   }
 
-  /** Decorates course rows with rating + student aggregates. */
-  async withAggregates(courses: Course[]): Promise<CourseDto[]> {
+  /** Decorates course rows with rating + student aggregates. `includeLink` is for the staff list only. */
+  async withAggregates(courses: Course[], includeLink = false): Promise<CourseDto[]> {
     const ids = courses.map((c) => c.id);
     const [ratings, counts] = await Promise.all([this.ratingsFor(ids), this.studentCounts(ids)]);
-    return courses.map((c) => toCourseDto(c, ratings[c.id], counts[c.id] ?? 0));
+    return courses.map((c) => toCourseDto(c, ratings[c.id], counts[c.id] ?? 0, null, { includeLink, allowedHosts: this.roomitHosts }));
   }
 
   async catalog(): Promise<CatalogDto> {
@@ -101,7 +110,8 @@ export class CatalogService {
       });
       if (row) enrollment = { status: row.status, progressPct: row.progressPct };
     }
-    return toCourseDto(course, ratings[id], counts[id] ?? 0, enrollment);
+    // staff (includeUnpublished) edit the Roomit link, so they see it; a learner sees it with an active enrolment
+    return toCourseDto(course, ratings[id], counts[id] ?? 0, enrollment, { includeLink: includeUnpublished, allowedHosts: this.roomitHosts });
   }
 
   /** Simple search over title / instructor (published only). */

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { safeUrl } from "../lib/safeUrl";
 import { coursePath, type SpecialCourse } from "../lib/courses";
 import { fa, jDate, money, num } from "../lib/data";
 import { useStore, type WalletTx } from "../lib/store";
 import { toWalletTx } from "../lib/billing";
+import ClassroomButton from "../components/ClassroomButton";
 import {
   IcArrow, IcBolt, IcCap, IcCard, IcChart, IcCheck, IcCog, IcDownload,
   IcMsg, IcOut, IcPlus, IcShield, IcTarget, IcWallet, Modal, Stars,
@@ -157,11 +157,8 @@ export default function Dashboard() {
                             </Link>
                             <p className="mt-0.5 text-[11px] text-slate-500">{major?.title} / {cat?.title} · {fa(c.hours)} ساعت</p>
                           </div>
-                          {c.link && (
-                            <a href={safeUrl(c.link)} target="_blank" rel="noreferrer" className="btn-turq shrink-0 justify-center px-4 py-2 text-xs">
-                              ورود به کلاس
-                            </a>
-                          )}
+                          {/* لینک کلاس از نقطهٔ دسترسیِ مخصوص ثبت‌نام‌شده می‌آید (ClassroomButton) */}
+                          <ClassroomButton courseId={c.id} compact />
                         </div>
                       );
                     })}
@@ -250,11 +247,7 @@ export default function Dashboard() {
                         )}
                       </div>
                       <div className="flex shrink-0 gap-2">
-                        {c.link && (
-                          <a href={safeUrl(c.link)} target="_blank" rel="noreferrer" className="btn-turq justify-center text-sm">
-                            ورود به کلاس
-                          </a>
-                        )}
+                        <ClassroomButton courseId={c.id} showPending />
                         <Link to={`${coursePath(c)}/watch`} className="btn-turq justify-center text-sm">درس‌ها</Link>
                         <Link to={coursePath(c)} className="btn-ghost text-sm">صفحهٔ دوره</Link>
                       </div>
