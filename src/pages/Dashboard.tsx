@@ -92,19 +92,19 @@ export default function Dashboard() {
   return (
     <section className="mx-auto min-h-screen max-w-7xl px-4 pb-24 pt-24 sm:px-6">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl text-slate-50 sm:text-4xl">داشبورد {user.name}</h1>
+        <div className="min-w-0">
+          <h1 className="break-words font-display text-3xl text-slate-50 sm:text-4xl">داشبورد {user.name}</h1>
           <p className="mt-1 text-sm text-slate-500">عضویت از {jDate(user.joined)} · خوشحالیم که اینجایی 👋</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button onClick={() => setFundOpen(true)} className="btn-saff"><IcPlus className="h-4 w-4" /> شارژ کیف پول</button>
           <button onClick={() => { logout(); nav("/"); }} className="btn-ghost"><IcOut className="h-4 w-4" /> خروج</button>
         </div>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8">
         {/* سایدبار */}
-        <aside className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
+        <aside className="flex min-w-0 gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -120,7 +120,7 @@ export default function Dashboard() {
         </aside>
 
         {/* محتوا */}
-        <div>
+        <div className="min-w-0">
           {tab === "overview" && (
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -132,7 +132,7 @@ export default function Dashboard() {
 
               {/* دوره‌های من */}
               <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
-                <div className="mb-4 flex items-center justify-between">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-display text-xl text-slate-100">دوره‌های ثبت‌نام‌شدهٔ من</h2>
                   <button onClick={() => setTab("courses")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">همهٔ دوره‌های من ←</button>
                 </div>
@@ -147,7 +147,7 @@ export default function Dashboard() {
                       const major = getMajor(c.majorId);
                       const cat = getCat(major, c.catId);
                       return (
-                        <div key={c.id} className="flex items-center gap-4 rounded-lg bg-ink p-4">
+                        <div key={c.id} className="flex flex-wrap items-center gap-4 rounded-lg bg-ink p-4">
                           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-turq/10 text-turq">
                             <CourseIcon c={c} />
                           </span>
@@ -208,7 +208,7 @@ export default function Dashboard() {
           {tab === "courses" && (
             <div className="space-y-4">
               {myCourses.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-700 p-14 text-center">
+                <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center sm:p-14">
                   <p className="font-display text-2xl text-slate-300">هنوز در دوره‌ای ثبت‌نام نکرده‌ای</p>
                   <p className="mt-2 text-sm text-slate-500">
                     دوره‌های فعال سایت هم‌اکنون ثبت‌نام باز دارند؛ مدارک و مشخصات هر دوره در صفحهٔ خودش آمده است.
@@ -246,7 +246,7 @@ export default function Dashboard() {
                           </div>
                         )}
                       </div>
-                      <div className="flex shrink-0 gap-2">
+                      <div className="flex flex-wrap gap-2 sm:shrink-0">
                         <ClassroomButton courseId={c.id} showPending />
                         <Link to={`${coursePath(c)}/watch`} className="btn-turq justify-center text-sm">درس‌ها</Link>
                         <Link to={coursePath(c)} className="btn-ghost text-sm">صفحهٔ دوره</Link>
@@ -263,7 +263,7 @@ export default function Dashboard() {
               <div className="relative overflow-hidden rounded-2xl border border-saff/30 bg-gradient-to-l from-pine/80 to-ink2 p-7">
                 <div className="pointer-events-none absolute -left-10 -top-10 h-40 w-40 rounded-full bg-saff/10 blur-2xl" />
                 <p className="text-sm font-bold text-slate-400">موجودی فعلی کیف پول</p>
-                <p className="mt-2 font-display text-5xl text-saff">{money(balance)}</p>
+                <p className="mt-2 break-words font-display text-4xl text-saff sm:text-5xl">{money(balance)}</p>
                 <button onClick={() => setFundOpen(true)} disabled={onlineOff} className="btn-saff mt-5 disabled:cursor-not-allowed disabled:opacity-60">
                   <IcCard className="h-5 w-5" /> {onlineOff ? "شارژ آنلاین فعلاً فعال نیست" : "شارژ از درگاه بانکی"}
                 </button>
@@ -287,7 +287,7 @@ export default function Dashboard() {
           {tab === "reviews" && (
             <div className="space-y-4">
               {myReviews.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-700 p-14 text-center text-slate-500">
+                <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-slate-500 sm:p-14">
                   هنوز نظری ثبت نکرده‌ای؛ بعد از شرکت در دوره‌ها، نظرت به بقیه کمک می‌کند.
                 </div>
               ) : (
@@ -307,7 +307,7 @@ export default function Dashboard() {
                           </span>
                         </div>
                       </div>
-                      <p className="mt-2 text-sm leading-7 text-slate-400">{r.comment}</p>
+                      <p className="mt-2 break-words text-sm leading-7 text-slate-400">{r.comment}</p>
                       {r.status === "REJECTED" && r.rejectReason && (
                         <p className="mt-2 rounded-lg bg-coral/10 px-3 py-2 text-xs leading-6 text-coral">دلیل رد: {r.rejectReason}</p>
                       )}
@@ -387,9 +387,9 @@ export default function Dashboard() {
 function TxRow({ h, big = false }: { h: WalletTx; big?: boolean }) {
   const plus = h.amount > 0;
   return (
-    <div className={`flex items-center justify-between gap-3 ${big ? "py-3.5" : "py-2"}`}>
-      <div>
-        <p className={`font-bold text-slate-200 ${big ? "text-sm" : "text-xs"}`}>{h.title}</p>
+    <div className={`flex flex-wrap items-center justify-between gap-3 ${big ? "py-3.5" : "py-2"}`}>
+      <div className="min-w-0">
+        <p className={`break-words font-bold text-slate-200 ${big ? "text-sm" : "text-xs"}`}>{h.title}</p>
         <p className="text-[11px] text-slate-600">{jDate(h.date)}</p>
       </div>
       <span className={`shrink-0 font-display text-lg ${plus ? "text-turq" : "text-coral"}`}>

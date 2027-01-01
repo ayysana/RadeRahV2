@@ -289,8 +289,8 @@ export default function Admin() {
         <button onClick={() => { logout(); nav("/"); }} className="btn-ghost"><IcOut className="h-4 w-4" /> خروج</button>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-[230px_1fr]">
-        <aside className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
+      <div className="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-[230px_minmax(0,1fr)]">
+        <aside className="flex min-w-0 gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
           {visibleTabs.map((t) => (
             <button
               key={t.id}
@@ -307,7 +307,7 @@ export default function Admin() {
           ))}
         </aside>
 
-        <div>
+        <div className="min-w-0">
           {/* ===== آمار کلی ===== */}
           {tab === "overview" && <OverviewTab go={(t) => setTab(t as Tab)} toast={toast} />}
 
@@ -402,11 +402,11 @@ export default function Admin() {
                 لینک کلاس رومیت را در فیلد «لینک کلاس در رومیت» قرار دهید؛ این لینک فقط برای ثبت‌نام‌شدگان فعال دوره نشان داده می‌شود و در
                 پاسخ‌های عمومی (کاتالوگ، صفحهٔ دوره برای بازدیدکننده) هرگز منتشر نمی‌شود. تا ثبت لینک، جای آن «به‌زودی» است. دوره‌ای که ثبت‌نام دارد قابل حذف نیست.
               </p>
-              <div className="space-y-3">
+              <div className="space-y-3 overflow-x-auto">
                 {adminCourses.map((c) => {
                   const major = getMajor(c.majorId);
                   return (
-                    <div key={c.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
+                    <div key={c.id} className="flex min-w-[650px] items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
                       <span className="rounded-full bg-turq/12 px-2.5 py-1 text-[11px] font-black text-turq">{major?.title ?? c.majorId}</span>
                       <span className={`rounded-full px-2.5 py-1 text-[11px] font-black ${c.status === "PUBLISHED" ? "bg-turq/12 text-turq" : c.status === "ARCHIVED" ? "bg-coral/12 text-coral" : "bg-saff/12 text-saff"}`}>
                         {COURSE_STATUS_LABEL[c.status]}
@@ -451,9 +451,9 @@ export default function Admin() {
                 برای انتشار فایل آموزشی، عنوان، دسته، قالب و «لینک دانلود» فایل واقعی را وارد کنید؛ فایل بلافاصله در بخش
                 «فایل‌های آموزشی» نمایش داده می‌شود. <span className="mr-1 font-bold text-saff">فایل‌ها و مقالات در پایگاه داده ذخیره می‌شوند و بلافاصله در سایت منتشر می‌شوند.</span>
               </p>
-              <div className="space-y-3">
+              <div className="space-y-3 overflow-x-auto">
                 {state.files.map((f) => (
-                  <div key={f.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
+                  <div key={f.id} className="flex min-w-[650px] items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
                     <span className="rounded-full bg-pine/60 px-2.5 py-1 text-[11px] font-black text-turq">{f.category}</span>
                     {f.visibility === "RESTRICTED" && <span className="rounded-full bg-saff/12 px-2.5 py-1 text-[11px] font-black text-saff">فقط ثبت‌نام‌شدگان دوره</span>}
                     <div className="min-w-0 flex-1">
@@ -960,9 +960,9 @@ function LessonsModal({ course, onClose, onSaved }: { course: CourseDto | null; 
             ترتیب درس‌ها همان ترتیب این فهرست است. برای ویدئوهای اسپات‌پلیر، شناسهٔ ویدئو را در ستون «شناسهٔ اسپات‌پلیر» بگذار (دوره باید در فرم دوره به اسپات‌پلیر وصل باشد)؛ برای فایل/جلسه/آزمون یک پیوند وارد کن. درس‌های «منتشرنشده» برای زبان‌آموز دیده نمی‌شوند.
             {!course?.spotCourseIds.length && <span className="mr-1 font-bold text-saff">این دوره هنوز به اسپات‌پلیر وصل نیست.</span>}
           </p>
-          <div className="space-y-2">
+          <div className="space-y-2 overflow-x-auto">
             {rows.map((r, idx) => (
-              <div key={idx} className="grid grid-cols-[28px_minmax(0,1fr)_120px_96px_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-slate-800 bg-ink p-2.5">
+              <div key={idx} className="grid min-w-[650px] grid-cols-[28px_minmax(0,1fr)_120px_96px_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-slate-800 bg-ink p-2.5">
                 <span className="text-center text-xs font-black text-slate-500">{fa(idx + 1)}</span>
                 <input value={r.title} onChange={(e) => patch(idx, { title: e.target.value })} className="inp" placeholder="عنوان درس" />
                 <select value={r.kind} onChange={(e) => patch(idx, { kind: e.target.value as CourseItemKind })} className="inp cursor-pointer" aria-label="نوع درس">

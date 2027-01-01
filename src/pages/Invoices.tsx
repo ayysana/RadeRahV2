@@ -126,7 +126,8 @@ export function InvoiceDetail() {
             </div>
 
             {inv.items && inv.items.length > 0 && (
-              <table className="mt-5 w-full border border-slate-800 text-xs print:border-slate-400">
+              <div className="mt-5 overflow-x-auto print:overflow-visible">
+              <table className="w-full border border-slate-800 text-xs print:border-slate-400">
                 <thead className="bg-ink text-slate-400 print:bg-slate-100 print:text-slate-700">
                   <tr><th className="px-3 py-2 text-right font-bold">شرح</th><th className="px-3 py-2 text-left font-bold">مبلغ (تومان)</th></tr>
                 </thead>
@@ -139,6 +140,7 @@ export function InvoiceDetail() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
 
             <div className="mt-5 flex items-center justify-between border-t border-slate-800 pt-5 print:border-slate-400">

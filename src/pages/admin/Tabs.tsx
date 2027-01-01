@@ -584,20 +584,20 @@ export function SettingsTab({ toast }: { toast: Toast }) {
       {groups.map((g) => (
         <div key={g} className="rounded-xl border border-slate-800 bg-ink2/70 p-5">
           <h3 className="font-display text-lg text-slate-100">{GROUP_LABEL[g] ?? g}</h3>
-          <div className="mt-4 divide-y divide-slate-800">
+          <div className="mt-4 divide-y divide-slate-800 overflow-x-auto">
             {rows.filter((r) => r.group === g).map((r) => {
               const current = draft[r.key] ?? String(r.value ?? "");
               const dirty = draft[r.key] !== undefined && draft[r.key] !== String(r.value ?? "");
               return (
-                <div key={r.key} className="flex flex-wrap items-center gap-3 py-3">
+                <div key={r.key} className="flex min-w-[500px] items-center gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold text-slate-200">{r.label}</p>
                     <p className="text-[11px] text-slate-500" dir="ltr">{r.key}{r.isPublic ? " · عمومی" : ""}</p>
                   </div>
                   {r.kind === "boolean" ? (
-                    <select value={current} onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })} className="inp"><option value="true">روشن</option><option value="false">خاموش</option></select>
+                    <select value={current} onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })} className="inp w-56 shrink-0"><option value="true">روشن</option><option value="false">خاموش</option></select>
                   ) : (
-                    <input value={current} onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })} className="inp w-56" dir={r.kind === "number" ? "ltr" : "rtl"} inputMode={r.kind === "number" ? "numeric" : undefined} />
+                    <input value={current} onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })} className="inp w-56 shrink-0" dir={r.kind === "number" ? "ltr" : "rtl"} inputMode={r.kind === "number" ? "numeric" : undefined} />
                   )}
                   <button onClick={() => void save(r)} disabled={!dirty || busy === r.key} className="btn-saff px-3 py-1.5 text-xs disabled:opacity-40">{busy === r.key ? "…" : "ذخیره"}</button>
                 </div>
@@ -777,7 +777,7 @@ export function NotificationsTab({ courses, toast }: { courses: Array<{ id: stri
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
           <h2 className="font-display text-xl text-slate-100">اطلاعیهٔ جدید</h2>
           <p className="mt-2 text-xs leading-6 text-slate-500">برای همهٔ دانش‌آموزهای فعال، یا فقط دانش‌آموزهای یک دوره. اطلاعیه در «اعلان‌ها»ی هر دانش‌آموز می‌نشیند؛ ایمیل فقط برای کسانی که نشانی دارند و در صورت انتخاب شما ارسال می‌شود.</p>
