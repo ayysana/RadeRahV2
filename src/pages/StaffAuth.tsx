@@ -2,7 +2,7 @@
  * Staff (کارمندان) authentication pages — e-mail + password + mandatory TOTP, recovery codes and
  * the invitation acceptance/enrollment flow. Same approved AuthShell layout as the student pages.
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toFaDigits, type PrincipalDto, type StaffLoginResult } from "@raderah/shared";
 import { ApiError, api } from "../lib/api";
@@ -172,14 +172,22 @@ export function StaffAccept() {
 
   const passwordOk = pass.length >= 10 && /[A-Za-z]/.test(pass) && /\d/.test(pass);
 
-  const loadSecret = async (ticketValue: string) => {
+  const loadSecret = useCallback(async (ticketValue: string) => {
     const r = await api<{ secret: string; otpauthUri: string; email: string }>("staff/auth/enroll", { method: "POST", body: { ticket: ticketValue } });
     setSecret(r.secret);
     setEmail(r.email);
     /* بارگذاری تنبل کتابخانهٔ QR (فقط همین صفحه به آن نیاز دارد) */
     const { toDataURL } = await import("qrcode");
     setQr(await toDataURL(r.otpauthUri, { margin: 1, width: 220, color: { dark: "#0f172a", light: "#ffffff" } }));
-  };
+  }, []);
+
+  const initializedTicket = useRef("");
+  useEffect(() => {
+    if (!presetTicket || initializedTicket.current === presetTicket) return;
+    initializedTicket.current = presetTicket;
+    setBusy(true);
+    void loadSecret(presetTicket).catch((ex: unknown) => setErr(errText(ex))).finally(() => setBusy(false));
+  }, [presetTicket, loadSecret]);
 
   const submitPassword = async (e: FormEvent) => {
     e.preventDefault();
