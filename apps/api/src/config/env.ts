@@ -2,6 +2,26 @@ import { z } from "zod";
 
 /** "true"/"false" strings from environment files → boolean */
 
+/** Object-storage settings shared by the API and the seed script (parsed with the same defaults). */
+export const storageEnvSchema = z.object({
+  STORAGE_DRIVER: z.enum(["memory", "local", "s3"]).default("memory"),
+  /** `local` keeps objects in this directory (development on a laptop without an object store); relative = API cwd */
+  STORAGE_LOCAL_DIR: z.string().trim().min(1).default(".storage"),
+  S3_ENDPOINT: z.string().trim().default(""),
+  /** https origin presigned download links are signed for (nginx → object store); empty = same as S3_ENDPOINT */
+  S3_PUBLIC_ENDPOINT: z.string().trim().default(""),
+  /** must equal the storage service's region (Garage: `s3_region` in its config; ours is "raderah") */
+  S3_REGION: z.string().trim().default("raderah"),
+  S3_BUCKET: z.string().trim().default(""),
+  S3_ACCESS_KEY_ID: z.string().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().default(""),
+  /** Garage and most S3-compatible services use path-style addressing */
+  S3_FORCE_PATH_STYLE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+});
+
 const baseSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -128,24 +148,21 @@ const baseSchema = z.object({
   SPOTX_MAX_PER_IP_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(30),
 
   // ---- object storage (S3 compatible: Garage, ArvanCloud, Liara Space, …) ----
-  STORAGE_DRIVER: z.enum(["memory", "s3"]).default("memory"),
-  S3_ENDPOINT: z.string().trim().default(""),
-  /** https origin presigned download links are signed for (nginx → object store); empty = same as S3_ENDPOINT */
-  S3_PUBLIC_ENDPOINT: z.string().trim().default(""),
-  /** must equal the storage service's region (Garage: `s3_region` in its config; ours is "raderah") */
-  S3_REGION: z.string().trim().default("raderah"),
-  S3_BUCKET: z.string().trim().default(""),
-  S3_ACCESS_KEY_ID: z.string().default(""),
-  S3_SECRET_ACCESS_KEY: z.string().default(""),
-  /** Garage and most S3-compatible services use path-style addressing */
-  S3_FORCE_PATH_STYLE: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((v) => v === "true"),
+  // Exported on its own so that scripts which only need storage (the database seed) parse the same
+  // definitions as the API instead of duplicating them.
+  ...storageEnvSchema.shape,
   /** largest upload accepted through the API (multipart bodies are rejected above this) */
   UPLOAD_MAX_MB: z.coerce.number().int().min(1).max(200).default(25),
   /** download links handed to clients stay valid this long */
   DOWNLOAD_LINK_SECONDS: z.coerce.number().int().min(60).max(7 * 86_400).default(600),
+
+  // ---- Roomit (online classroom links per course) ----
+  /**
+   * Comma-separated host names a course's Roomit link may point to (exact host or a subdomain).
+   * Empty = any absolute http(s) link is accepted. Set it once the real Roomit domain is confirmed so
+   * a mistyped or foreign link can never be handed to enrolled learners.
+   */
+  ROOMIT_ALLOWED_HOSTS: z.string().trim().default(""),
   /* ───────── payments (Phase 5) ───────── */
   /** `disabled` (online payments off) | `zarinpal` | `idpay` | `fake` (tests only — refused in production) */
   PAYMENT_PROVIDER: z.enum(["disabled", "zarinpal", "idpay", "fake"]).default("disabled"),
@@ -232,7 +249,7 @@ export const envSchema = baseSchema.superRefine((env, ctx) => {
     ctx.addIssue({
       code: "custom",
       path: ["STORAGE_DRIVER"],
-      message: "production requires S3-compatible storage (STORAGE_DRIVER=s3); the in-memory driver is refused",
+      message: "production requires S3-compatible storage (STORAGE_DRIVER=s3); the in-memory and local-directory drivers are refused",
     });
   } else {
     for (const key of ["S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const) {

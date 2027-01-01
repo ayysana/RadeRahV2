@@ -39,8 +39,11 @@ export interface SpecialCourse {
   provider: string;
   certificate: string;
   platform: string;
-  /* لینک ثبت‌نام/ورود به کلاس در پلتفرم رومیت — تا زمان دریافت لینک، خالی می‌ماند */
+  /* لینک ورود به کلاس در رومیت — فقط برای کارمند و ثبت‌نام‌شدهٔ فعال از سرور می‌آید؛ در پاسخ‌های عمومی خالی است.
+     لینک واقعی را از useClassroom() بگیر، نه از این فیلد */
   link: string;
+  /* آیا لینک رومیت برای دوره ثبت شده؟ (بدون افشای خود لینک) — تا ثبت شود، «به‌زودی» نمایش داده می‌شود */
+  hasLink: boolean;
   /* تصویرسازی اختصاصی صفحهٔ دوره */
   art?: "electrical" | "propulsion";
   intro: string;
@@ -57,7 +60,9 @@ export interface SpecialCourse {
   enrollment: { status: "ACTIVE" | "COMPLETED" | "CANCELLED"; progressPct: number } | null;
 }
 
-/* ---------- حوزه‌های تخصصی خودرو (دوره‌های آینده) ---------- */
+/* ---------- حوزه‌های تخصصی خودرو (دوره‌های آینده) ----------
+   از به‌روزرسانی محتوا (۱۴۰۵/۱۰/۱۰) این حوزه‌ها در پایگاه داده زندگی می‌کنند و از API می‌آیند
+   (مدیریت از پنل مدیریت). این فهرست فقط «پشتیبانِ آفلاین» است: وقتی API در دسترس نباشد. */
 export interface AutoTopic {
   id: string;
   title: string;

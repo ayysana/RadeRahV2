@@ -211,8 +211,19 @@ Two determinism rules of the harness, both found by rerunning the suite:
 | Administration | reviews tab approves the learner's review → inbox shows the contact message, "خواندم" then "بایگانی" → broadcast to all students "ثبت شد برای ۱ نفر" | idem |
 | Learner sees it | notifications page shows the broadcast and "نظر شما تأیید شد"; the approved review is published on the course page | idem |
 | Staff sign-in | wrong TOTP refused; the next time step's code opens the panel | idem |
+| Educational packages | `/#/learn/files` lists the four real packages; each «دانلود» click is a real browser download whose bytes hash to the registered sha256; the category filter narrows to the same four | `e2e/03-content.spec.ts` (content update 2026-12-31) |
+| «به‌زودی» content | `/auto`: nine topics each «زمان‌بندی شروع: به‌زودی»; `/seminars` («معرفی رشته‌ها») «به‌زودی»; «سایر حوزه‌های مرتبط» under برق and کامپیوتر; the course page shows the instructor/organisation facts and the «به‌زودی» placeholders, never "free" | idem |
+| Support e-mail | `/#/contact` and the footer show `support@raderah.ir`; `hello@raderah.ir` is nowhere | idem |
+| Roomit link (staff) | admin panel → course editor → «لینک کلاس در رومیت» saved; the public catalog, the anonymous course page and search (cookie-less Node `fetch`) do not contain the URL; the staff session receives it (the editor needs it) but, not enrolled, gets no classroom button | idem |
+| Roomit link (learner) | the enrolled learner sees «ورود به کلاس در Roomit (رومیت)» with `href` = the stored link on the course page and «ورود به کلاس» on the dashboard; `GET /courses/:id/classroom` with the learner session answers the link | idem |
 
 Every journey also asserts **no uncaught page errors** and **no `javascript:`/`data:` links** in the DOM.
+
+Content update (2026-12-31) harness notes: the e2e API runs on the `local` storage driver (`e2e/.setup/storage`,
+git-ignored) so the setup can seed the four packages exactly as a laptop does; a `request.newContext()` created
+**inside a test** inherits that test's `use.storageState` cookies (it is not an anonymous client — use Node's
+`fetch` for public-response assertions); the compiled seed resolves the bundled ZIPs from the source tree
+because `tsc` copies no binary assets into `dist/`.
 
 ```bash
 npm run build -w @raderah/api && npm run test:e2e          # first time: npx playwright install chromium
@@ -244,6 +255,10 @@ Verification with real binaries (no docker needed here — the images were pulle
 | Shell scripts (`deploy.sh`, `backup.sh`, `restore.sh`, `rollback.sh`, `smoke.sh`, `lib.sh`) | `bash -n` clean; reviewed line by line; **not executed against a real host** (no docker here) — first run happens at deployment |
 
 Totals after Phase 10: API **167 tests / 21 suites**, web **23 tests / 6 suites**, E2E **10 journeys**, all passing.
+
+Totals after the content update of 2026-12-31 (local, PostgreSQL 18 + Redis 8 without Docker): API **188 tests / 22
+suites**, web **30 tests / 8 suites**, E2E **15 journeys** (38.5 s), all passing; `typecheck:all`, `lint` (0 errors,
+48 pre-existing warnings — unchanged from `main`), `format:check` and `build:all` clean.
 
 ## GitHub Actions — first run and the CI fixes
 

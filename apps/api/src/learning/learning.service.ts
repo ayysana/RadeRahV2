@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   ApiErrorCode,
+  type ClassroomDto,
   type EnrollmentDto,
   type EnrollmentQuery,
   type EnrollmentStatusInput,
@@ -11,11 +12,13 @@ import {
   type ReviewQuery,
   type ReviewStatus,
   type ReviewUpsertInput,
+  roomitHostAllowed,
 } from "@raderah/shared";
 import { AuditAction, AuditService } from "../audit/index.js";
 import { NotificationsService, notifyQuietly } from "../notifications/index.js";
 import { toItemDto, toCourseDto, toReviewDto } from "../catalog/index.js";
 import { ApiError, conflict, forbidden, invalid, notFound, pageMeta, skipTake } from "../common/index.js";
+import { AppConfigService } from "../config/index.js";
 import { PrismaService } from "../prisma/index.js";
 import { RateLimitService } from "../ratelimit/index.js";
 import { LicencesService } from "../spotplayer/index.js";
@@ -42,6 +45,7 @@ export class LearningService {
     private readonly rateLimit: RateLimitService,
     private readonly licences: LicencesService,
     private readonly notifications: NotificationsService,
+    @Inject(AppConfigService) private readonly config: Pick<AppConfigService, "env">,
   ) {}
 
   private readonly logger = new Logger(LearningService.name);
@@ -100,6 +104,24 @@ export class LearningService {
       });
     }
     return this.activateEnrollment(userId, course, by ? "MANUAL" : course.link ? "ROOMIT" : "MANUAL", req, by);
+  }
+
+  /**
+   * The enrolled learner's way into the online class (Roomit). Student sessions only; an ACTIVE or
+   * COMPLETED enrolment is required (cancelled → 403, same as restricted files). `url` is null until
+   * staff store the link, and a link that does not pass the deployment's Roomit host allow-list is
+   * never handed out (it shows as «به‌زودی» until staff fix it).
+   */
+  async classroom(userId: string, courseId: string): Promise<ClassroomDto> {
+    const course = await this.visibleCourse(courseId);
+    const enrolled = await this.prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId, courseId } },
+      select: { status: true },
+    });
+    if (!enrolled || (enrolled.status !== "ACTIVE" && enrolled.status !== "COMPLETED"))
+      throw forbidden("ورود به کلاس فقط برای ثبت‌نام‌شدگان فعال دوره ممکن است.");
+    const link = course.link && roomitHostAllowed(course.link, this.config.env.ROOMIT_ALLOWED_HOSTS) ? course.link : null;
+    return { courseId: course.id, platform: course.platform, url: link };
   }
 
   /**
@@ -268,7 +290,8 @@ export class LearningService {
       return {
         id: e.id,
         courseId: e.courseId,
-        course: toCourseDto(course, ratingAgg, 0),
+        // the learner's own enrolment: an active one carries the Roomit link, a cancelled one does not
+        course: toCourseDto(course, ratingAgg, 0, { status: e.status, progressPct: e.progressPct }, { allowedHosts: this.config.env.ROOMIT_ALLOWED_HOSTS }),
         status: e.status,
         source: e.source,
         progressPct: e.progressPct,
@@ -299,7 +322,7 @@ export class LearningService {
     return {
       id: e.id,
       courseId: e.courseId,
-      course: toCourseDto(course, ratingAgg, 0),
+      course: toCourseDto(course, ratingAgg, 0, { status: e.status, progressPct: e.progressPct }, { allowedHosts: this.config.env.ROOMIT_ALLOWED_HOSTS }),
       status: e.status,
       source: e.source,
       progressPct: e.progressPct,

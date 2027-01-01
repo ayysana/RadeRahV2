@@ -1,9 +1,12 @@
 // Development loop: incremental tsc watch + Node --watch restart on emitted files.
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 const tsc = spawn(
   process.execPath,
-  ["node_modules/typescript/bin/tsc", "-w", "-p", "tsconfig.build.json", "--preserveWatchOutput"],
+  [require.resolve("typescript/bin/tsc"), "-w", "-p", "tsconfig.build.json", "--preserveWatchOutput"],
   { stdio: "inherit" },
 );
 const run = spawn(

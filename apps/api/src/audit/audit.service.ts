@@ -41,6 +41,10 @@ export const AuditAction = {
   CONTENT_COURSE_DELETED: "content.course_deleted",
   CONTENT_ITEMS_REPLACED: "content.items_replaced",
   CONTENT_ITEM_DELETED: "content.item_deleted",
+  /* automotive topics — content update 2026-12-31 */
+  CONTENT_AUTO_TOPIC_CREATED: "content.auto_topic_created",
+  CONTENT_AUTO_TOPIC_UPDATED: "content.auto_topic_updated",
+  CONTENT_AUTO_TOPIC_DELETED: "content.auto_topic_deleted",
   /* learning — Phase 2 */
   ENROLLMENT_CREATED: "learning.enrollment_created",
   ENROLLMENT_CANCELLED: "learning.enrollment_cancelled",

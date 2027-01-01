@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type {
   ArticleDto,
   ArticleUpsertInput,
+  AutoTopicDto,
   EnrollmentDto,
   FileCreateExternalInput,
   FileDto,
@@ -54,6 +55,9 @@ interface State {
   /* فایل‌ها و مقالات از سرور می‌آیند (GET /files, GET /articles) */
   files: LibraryFile[];
   articles: Article[];
+  /* حوزه‌های دوره‌های خودرو از سرور (GET /auto-topics)؛ online=false یعنی API در دسترس نبود و صفحه از فهرست پشتیبان استفاده می‌کند */
+  autoTopics: AutoTopicDto[];
+  autoTopicsOnline: boolean;
 }
 
 /* ================= بذر داده ================= */
@@ -61,7 +65,7 @@ interface State {
 /* حساب‌های نمایشیِ نسخه‌های پیش‌نمایش قبلی — دیگر وجود ندارند */
 const LEGACY_DEMO_IDS = new Set(["u-admin", "u-demo", "u-3", "u-4"]);
 
-const seedState = (): State => ({ users: [], files: [], articles: [] });
+const seedState = (): State => ({ users: [], files: [], articles: [], autoTopics: [], autoTopicsOnline: false });
 
 const LS_KEY = "raderah:v2";
 /* فقط کیف پول/تاریخچهٔ حساب‌های واقعیِ همین مرورگر در localStorage می‌ماند (تا فاز ۵) */
@@ -71,7 +75,7 @@ const load = (): State => {
     if (raw) {
       const s = JSON.parse(raw) as Partial<State>;
       // records written by earlier builds (names, e-mails, phones) are discarded on first load
-      return { users: [], files: [], articles: [] } as State;
+      return { ...seedState(), users: [] } as State;
     }
   } catch {
     /* داده خراب — بذر دوباره */
@@ -229,14 +233,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshLibrary = async () => {
     setLibraryStatus("loading");
     try {
-      const [files, articles] = await Promise.all([
+      const [files, articles, topics] = await Promise.all([
         api<FileDto[]>("files?page=1&pageSize=100"),
         api<ArticleDto[]>("articles?page=1&pageSize=100"),
+        // the automotive topics are independent of the library: a failure here must not fail the files
+        api<AutoTopicDto[]>("auto-topics").catch(() => null),
       ]);
       setState((s) => ({
         ...s,
         files: (Array.isArray(files) ? files : []).map(toEduFile),
         articles: (Array.isArray(articles) ? articles : []).map(toArticle),
+        ...(topics === null ? {} : { autoTopics: Array.isArray(topics) ? topics : [], autoTopicsOnline: true }),
       }));
       setLibraryStatus("ready");
       setLibraryError(null);

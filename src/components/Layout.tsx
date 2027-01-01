@@ -3,7 +3,8 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useStore } from "../lib/store";
 import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
-import { money, fa } from "../lib/data";
+import { mailto, useSiteSettings } from "../lib/site";
+import { CONTACT_INFO, money, fa } from "../lib/data";
 import { Avatar, IcBell, IcCheck, IcLogo, IcMenu, IcMsg, IcOut, IcWallet, IcX } from "../lib/ui";
 
 const NAV = [
@@ -241,6 +242,10 @@ function EnamadSeal() {
 }
 
 function Footer() {
+  /* ایمیل تماس از تنظیمات عمومی سایت (site.contactEmail) — همان نشانی‌ای که در «ارتباط با ما» نشان داده می‌شود */
+  const site = useSiteSettings();
+  const email = site.contactEmail || CONTACT_INFO.email;
+  const emailHref = mailto(email);
   return (
     <footer className="relative border-t border-slate-800 bg-ink2/60">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-2 lg:grid-cols-4">
@@ -287,7 +292,11 @@ function Footer() {
           <ul className="mt-4 space-y-3 text-sm text-slate-400">
             <li>تهران، خیابان انقلاب، مجتمع آموزشی رَدِ راه، طبقهٔ ۴</li>
             <li dir="ltr" className="text-right">۰۲۱-۹۱۰۸۸۴۵۰</li>
-            <li>hello@raderah.ir</li>
+            {emailHref ? (
+              <li><a href={emailHref} className="transition hover:text-turq">{email}</a></li>
+            ) : (
+              <li>{email}</li>
+            )}
             <li>شنبه تا پنجشنبه، ۹ صبح تا ۹ شب</li>
           </ul>
         </div>

@@ -22,6 +22,7 @@ import { LibraryModule } from "./library/index.js";
 import { BillingModule } from "./billing/index.js";
 import { NotificationsModule } from "./notifications/index.js";
 import { MaintenanceModule } from "./maintenance/index.js";
+import { AutoModule } from "./auto/index.js";
 
 /**
  * Application composition root. Cross-cutting concerns are registered globally here:
@@ -48,6 +49,7 @@ import { MaintenanceModule } from "./maintenance/index.js";
     SpotPlayerModule,
     StorageModule,
     LibraryModule,
+    AutoModule,
     BillingModule,
     NotificationsModule,
     HealthModule,

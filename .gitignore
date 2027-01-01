@@ -18,6 +18,9 @@ blob-report/
 # generated Prisma client (apps/api) — recreated with `npm run db:generate`
 apps/api/src/generated/
 
+# objects of the `local` storage driver (uploads + reference packages) — never committed
+.storage/
+
 # local tooling
 .DS_Store
 .idea/

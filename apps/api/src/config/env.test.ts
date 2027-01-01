@@ -167,8 +167,19 @@ describe("environment validation", () => {
       expect(msg).toMatch(/must be different keys/);
     }
   });
+  it("production refuses the local-directory and in-memory storage drivers (objects must survive a re-deploy)", () => {
+    expect(() => validateEnv(hardened({ STORAGE_DRIVER: "local" }))).toThrow(/local-directory drivers are refused/);
+    expect(() => validateEnv(hardened({ STORAGE_DRIVER: "memory" }))).toThrow(/local-directory drivers are refused/);
+  });
+
+  it("the Roomit host allow-list is optional: empty by default (any absolute http(s) link), kept verbatim when set", () => {
+    expect(validateEnv(base).ROOMIT_ALLOWED_HOSTS).toBe("");
+    expect(validateEnv({ ...base, ROOMIT_ALLOWED_HOSTS: "roomit.ir" }).ROOMIT_ALLOWED_HOSTS).toBe("roomit.ir");
+    expect(validateEnv(base).STORAGE_LOCAL_DIR).toBe(".storage");
+  });
 });
 
+// hoisted after the tests that use it: the production fixture lives below the first describe
 function hardened(overrides: Record<string, string> = {}) {
   return {
     ...base,

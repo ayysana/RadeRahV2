@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { AUTO_TOPICS, coursePath } from "../lib/courses";
+import { coursePath } from "../lib/courses";
+import { useAutoTopics } from "../lib/auto";
 import { TICKER_MAJORS, fa } from "../lib/data";
 import { useStore } from "../lib/store";
 import {
@@ -60,10 +61,12 @@ function FeaturedPanel() {
 /* ---------- صفحهٔ اصلی ---------- */
 export default function Home() {
   const { state, courses, majors, totalCats } = useStore();
+  /* حوزه‌های خودرو از پایگاه داده (پنل مدیریت)؛ پشتیبان آفلاین در lib/auto.ts */
+  const autoTopics = useAutoTopics();
   const stats = [
     { value: majors.length, label: "رشتهٔ مهندسی", suffix: "" },
     { value: totalCats(), label: "شاخهٔ تخصصی", suffix: "+" },
-    { value: AUTO_TOPICS.length, label: "حوزهٔ آموزش خودرو", suffix: "" },
+    { value: autoTopics.length, label: "حوزهٔ آموزش خودرو", suffix: "" },
     { value: courses.reduce((s, c) => s + c.hours, 0), label: "ساعت آموزش در دوره‌های فعال", suffix: "" },
   ];
 
@@ -116,7 +119,7 @@ export default function Home() {
               <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-slate-400">
                 <span className="flex items-center gap-2"><IcLayers className="h-4 w-4 text-turq" /> {fa(majors.length)} رشتهٔ مهندسی</span>
                 <span className="flex items-center gap-2"><IcRoute className="h-4 w-4 text-saff" /> {fa(totalCats())}+ شاخهٔ تخصصی</span>
-                <span className="flex items-center gap-2"><IcCar className="h-4 w-4 text-coral" /> {fa(AUTO_TOPICS.length)} حوزهٔ آموزش خودرو</span>
+                <span className="flex items-center gap-2"><IcCar className="h-4 w-4 text-coral" /> {fa(autoTopics.length)} حوزهٔ آموزش خودرو</span>
               </div>
             </Reveal>
           </div>
@@ -239,12 +242,19 @@ export default function Home() {
                   <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-turq/10 text-turq">
                     <IcDownload className="h-7 w-7" />
                   </span>
-                  <SoonBadge />
+                  {state.files.length > 0 ? (
+                    <span className="rounded-full bg-turq/15 px-3 py-1 text-[11px] font-black text-turq">
+                      {fa(state.files.length)} فایل قابل دانلود
+                    </span>
+                  ) : (
+                    <SoonBadge />
+                  )}
                 </div>
                 <h3 className="mt-5 font-display text-2xl text-slate-50 transition group-hover:text-turq">فایل‌های آموزشی</h3>
                 <p className="mt-3 leading-8 text-slate-400">
-                  جزوه‌های آموزشی، کتاب‌ها و منابع، اسلایدهای درسی، پروژه‌ها و نمونه‌تمرین‌ها؛ دسته‌بندی‌شده بر اساس رشتهٔ
-                  مهندسی، حوزهٔ خودرو و دروس پایه. اولین فایل‌ها به‌زودی منتشر می‌شود.
+                  {state.files.length > 0
+                    ? "بسته‌های مقاله و منابع تخصصی مهندسی با متن، تصویر و فهرست منابع؛ همین حالا قابل دانلود. جزوه‌ها، کتاب‌ها و اسلایدهای درسی به‌تدریج اضافه می‌شود."
+                    : "جزوه‌های آموزشی، کتاب‌ها و منابع، اسلایدهای درسی، پروژه‌ها و نمونه‌تمرین‌ها؛ دسته‌بندی‌شده بر اساس رشتهٔ مهندسی، حوزهٔ خودرو و دروس پایه. اولین فایل‌ها به‌زودی منتشر می‌شود."}
                 </p>
                 <span className="mt-auto flex items-center gap-2 pt-6 text-sm font-black text-turq">
                   رفتن به فایل‌ها
@@ -296,12 +306,23 @@ export default function Home() {
             desc="از طراحی خودرو و موتورهای احتراق داخلی تا خودروهای الکتریکی و صنایع خودروسازی؛ نقشهٔ آموزشی کامل صنعت خودرو."
           />
           <div className="flex flex-wrap gap-2.5">
-            {AUTO_TOPICS.map((t, i) => (
+            {autoTopics.map((t, i) => (
               <Reveal key={t.id} delay={i * 60}>
-                <span className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-ink2/70 px-4 py-2 text-xs font-bold text-slate-300">
-                  {t.title}
-                  <span className="text-[10px] font-black text-slate-500">به‌زودی</span>
-                </span>
+                {t.course ? (
+                  /* حوزه با دورهٔ فعال → صفحهٔ دوره */
+                  <Link
+                    to={coursePath(t.course)}
+                    className="inline-flex items-center gap-2 rounded-full border border-saff/40 bg-ink2/70 px-4 py-2 text-xs font-bold text-slate-200 transition hover:border-saff/70 hover:text-saff"
+                  >
+                    {t.title}
+                    <span className="text-[10px] font-black text-saff">ثبت‌نام فعال</span>
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-ink2/70 px-4 py-2 text-xs font-bold text-slate-300">
+                    {t.title}
+                    <span className="text-[10px] font-black text-slate-500">به‌زودی</span>
+                  </span>
+                )}
               </Reveal>
             ))}
           </div>

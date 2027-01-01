@@ -285,6 +285,27 @@ export const httpUrl = (max = 600) =>
     .max(max)
     .refine((u) => /^https?:\/\/\S+$/i.test(u), "لینک باید با http یا https شروع شود");
 
+/**
+ * Roomit classroom links: absolute http(s) like every staff-stored link, and — when the deployment
+ * configures ROOMIT_ALLOWED_HOSTS — restricted to those hosts (exact host or a subdomain of it).
+ * Called by the API on write (staff) and on read (before a link is handed to a learner); the web
+ * client only ever receives links that passed it.
+ */
+export const roomitHostAllowed = (url: string, allowedHostsCsv: string): boolean => {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const allowed = allowedHostsCsv
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (!allowed.length) return /^https?:\/\//i.test(url);
+  return allowed.some((h) => host === h || host.endsWith(`.${h}`));
+};
+
 export const searchSchema = pageQuerySchema.extend({
   q: z.string().trim().max(100).optional(),
   sortBy: z.string().trim().max(40).optional(),
@@ -443,7 +464,13 @@ export interface CourseDto {
   provider: string;
   certificate: string;
   platform: string;
+  /**
+   * Roomit classroom/registration link of the course. Empty in every public response (catalog, anonymous
+   * course page); it is filled only for staff and for the signed-in learner's own ACTIVE/COMPLETED enrolments.
+   */
   link: string;
+  /** whether a Roomit link is stored (the public pages show «به‌زودی» until it is) — never the link itself */
+  hasLink: boolean;
   art: CourseArt;
   intro: string;
   outcomes: string[];
@@ -466,6 +493,14 @@ export interface RatingAgg {
 export interface CatalogDto {
   majors: MajorDto[];
   courses: CourseDto[];
+}
+/** GET /courses/:id/classroom — the enrolled learner's way into the online class (Roomit) */
+export interface ClassroomDto {
+  courseId: string;
+  /** platform label as stored on the course (e.g. "Roomit (رومیت)") */
+  platform: string;
+  /** null until staff store the link → the learner sees «به‌زودی» */
+  url: string | null;
 }
 export interface EnrollmentDto {
   id: string;
@@ -620,6 +655,37 @@ export const courseAdminQuerySchema = searchSchema.extend({
   categoryId: z.string().trim().max(80).optional(),
 });
 export type CourseAdminQuery = z.infer<typeof courseAdminQuerySchema>;
+/** «دوره‌های تخصصی خودرو» topic; `course` is the linked live course or null (= «به‌زودی») */
+export interface AutoTopicDto {
+  id: string;
+  title: string;
+  desc: string;
+  sortOrder: number;
+  isActive: boolean;
+  courseId: string | null;
+  /** set only when the linked course is visible (published, active parents) */
+  course: { id: string; title: string; majorId: string; catId: string; hasLink: boolean } | null;
+  updatedAt: string;
+}
+const topicSort = z.coerce.number().int().min(0).max(10_000).default(0);
+export const autoTopicUpsertSchema = z.object({
+  id: slug,
+  title: z.string().trim().min(2).max(80),
+  desc: z.string().trim().max(400).optional(),
+  sortOrder: topicSort,
+  isActive: z.boolean().optional(),
+  /** a published course the topic opens; empty string / undefined = none («به‌زودی») */
+  courseId: z.string().trim().min(1).max(60).optional(),
+});
+export const autoTopicUpdateSchema = autoTopicUpsertSchema
+  .partial()
+  .extend({
+    sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+    /** null removes the linked course (the topic returns to «به‌زودی») */
+    courseId: z.string().trim().min(1).max(60).nullable().optional(),
+  });
+export type AutoTopicUpsertInput = z.infer<typeof autoTopicUpsertSchema>;
+export type AutoTopicUpdateInput = z.infer<typeof autoTopicUpdateSchema>;
 export const enrollmentQuerySchema = searchSchema.extend({
   courseId: z.string().trim().min(1).max(60).optional(),
   userId: z.string().trim().min(1).max(26).optional(),

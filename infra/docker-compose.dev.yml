@@ -1,5 +1,5 @@
 # RadeRah — development stack (docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up -d --build).
-# Data services are bound to 127.0.0.1 only and live on an internal network without egress.
+# Data service ports are bound to 127.0.0.1 only.
 name: raderah-dev
 
 services:
@@ -77,7 +77,8 @@ services:
       dockerfile: apps/api/Dockerfile
       target: deps
     working_dir: /app/apps/api
-    command: ["sh", "-c", "npm run db:migrate && npm run db:generate && npm run dev"]
+    # the seed is idempotent (reference content, the four reference packages, demo data)
+    command: ["sh", "-c", "npm run db:migrate && npm run db:generate && npm run db:seed && npm run dev"]
     env_file:
       - ./.env.dev
     environment:
@@ -86,6 +87,8 @@ services:
       - ../../apps/api/src:/app/apps/api/src
       - ../../apps/api/prisma:/app/apps/api/prisma
       - ../../packages/shared/src:/app/packages/shared/src
+      # STORAGE_LOCAL_DIR=.storage: uploads and the four reference packages survive a rebuild
+      - api-storage-dev:/app/apps/api/.storage
     ports:
       - "127.0.0.1:4000:4000"
     depends_on:
@@ -112,11 +115,11 @@ services:
     networks: [egress]
 
 networks:
-  backend:
-    internal: true # data services: no route to the internet
+  backend: {} # local-only published ports allow host development tools to connect
   egress: {} # api needs outbound access to external providers
 
 volumes:
   pgdata-dev:
   redis-data-dev:
   garage-data-dev:
+  api-storage-dev:
