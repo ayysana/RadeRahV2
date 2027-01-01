@@ -1,5 +1,5 @@
 # RadeRah — development stack (docker compose -f infra/docker-compose.dev.yml --env-file infra/.env.dev up -d --build).
-# Data services are bound to 127.0.0.1 only and live on an internal network without egress.
+# Data service ports are bound to 127.0.0.1 only.
 name: raderah-dev
 
 services:
@@ -115,8 +115,7 @@ services:
     networks: [egress]
 
 networks:
-  backend:
-    internal: true # data services: no route to the internet
+  backend: {} # local-only published ports allow host development tools to connect
   egress: {} # api needs outbound access to external providers
 
 volumes:
