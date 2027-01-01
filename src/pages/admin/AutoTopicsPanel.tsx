@@ -96,11 +96,11 @@ export default function AutoTopicsPanel({ courses, toast, canManage }: { courses
       ) : rows.length === 0 ? (
         <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-500">حوزه‌ای ثبت نشده.</p>
       ) : (
-        <div className="mt-5 space-y-2.5">
+        <div className="mt-5 space-y-2.5 overflow-x-auto">
           {rows.map((t) => {
             const live = !!t.course;
             return (
-              <div key={t.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-ink p-3.5">
+              <div key={t.id} className="flex min-w-[650px] items-center gap-3 rounded-xl border border-slate-800 bg-ink p-3.5">
                 <span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${t.isActive ? "bg-turq/12 text-turq" : "bg-slate-800 text-slate-400"}`}>
                   {t.isActive ? "نمایش داده می‌شود" : "غیرفعال"}
                 </span>

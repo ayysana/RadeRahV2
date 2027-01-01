@@ -491,9 +491,9 @@ export default function Admin() {
                 متن مقاله به قالب Markdown نوشته می‌شود؛ عنوان‌ها با «## »، فهرست با «- »، پررنگ با «**متن**»
                 و پیوند با «[متن](نشانی)». زمان مطالعه و فهرست مطالب به‌صورت خودکار محاسبه می‌شوند. <span className="mr-1 font-bold text-saff">فایل‌ها و مقالات در پایگاه داده ذخیره می‌شوند و بلافاصله در سایت منتشر می‌شوند.</span>
               </p>
-              <div className="space-y-3">
+              <div className="space-y-3 overflow-x-auto">
                 {state.articles.map((a) => (
-                  <div key={a.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
+                  <div key={a.id} className="flex min-w-[650px] items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-4">
                     <span className="rounded-full bg-saff/12 px-2.5 py-1 text-[11px] font-black text-saff">{a.category}</span>
                     <div className="min-w-0 flex-1">
                       <p className="font-black text-slate-100">{a.title}</p>

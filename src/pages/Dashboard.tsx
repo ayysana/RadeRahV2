@@ -142,12 +142,12 @@ export default function Dashboard() {
                     <Link to="/courses" className="font-black text-saff">دوره‌های فعال را ببین ←</Link>
                   </p>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-3 overflow-x-auto">
                     {myCourses.slice(0, 3).map((c) => {
                       const major = getMajor(c.majorId);
                       const cat = getCat(major, c.catId);
                       return (
-                        <div key={c.id} className="flex flex-wrap items-center gap-4 rounded-lg bg-ink p-4">
+                        <div key={c.id} className="flex min-w-[450px] items-center gap-4 rounded-lg bg-ink p-4">
                           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-turq/10 text-turq">
                             <CourseIcon c={c} />
                           </span>
@@ -166,7 +166,7 @@ export default function Dashboard() {
                 )}
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {/* دسترسی سریع */}
                 <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
                   <h2 className="font-display text-xl text-slate-100">دسترسی سریع</h2>
@@ -196,7 +196,7 @@ export default function Dashboard() {
                     <h2 className="font-display text-xl text-slate-100">آخرین تراکنش‌ها</h2>
                     <button onClick={() => setTab("wallet")} className="cursor-pointer text-xs font-black text-turq transition hover:text-teal-300">کیف پول ←</button>
                   </div>
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 overflow-x-auto">
                     {history.slice(0, 3).map((h) => <TxRow key={h.id} h={h} />)}
                     {history.length === 0 && <p className="text-sm text-slate-500">تراکنشی نداری.</p>}
                   </div>
@@ -206,7 +206,7 @@ export default function Dashboard() {
           )}
 
           {tab === "courses" && (
-            <div className="space-y-4">
+            <div className="space-y-4 overflow-x-auto">
               {myCourses.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center sm:p-14">
                   <p className="font-display text-2xl text-slate-300">هنوز در دوره‌ای ثبت‌نام نکرده‌ای</p>
@@ -221,7 +221,7 @@ export default function Dashboard() {
                   const cat = getCat(major, c.catId);
                   const prog = progressOf(c.id);
                   return (
-                    <div key={c.id} className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-5 sm:flex-row sm:items-center">
+                    <div key={c.id} className="flex min-w-[650px] items-center gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-5">
                       <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-turq/10 text-turq">
                         <CourseIcon c={c} />
                       </span>
@@ -276,7 +276,7 @@ export default function Dashboard() {
               </div>
               <div className="rounded-xl border border-slate-800 bg-ink2/70 p-6">
                 <h3 className="font-display text-xl text-slate-100">تاریخچهٔ تراکنش‌ها</h3>
-                <div className="mt-4 divide-y divide-slate-800">
+                <div className="mt-4 divide-y divide-slate-800 overflow-x-auto">
                   {history.map((h) => <TxRow key={h.id} h={h} big />)}
                   {history.length === 0 && <p className="py-4 text-sm text-slate-500">تراکنشی ثبت نشده.</p>}
                 </div>
@@ -387,7 +387,7 @@ export default function Dashboard() {
 function TxRow({ h, big = false }: { h: WalletTx; big?: boolean }) {
   const plus = h.amount > 0;
   return (
-    <div className={`flex flex-wrap items-center justify-between gap-3 ${big ? "py-3.5" : "py-2"}`}>
+    <div className={`flex min-w-[400px] items-center justify-between gap-3 ${big ? "py-3.5" : "py-2"}`}>
       <div className="min-w-0">
         <p className={`break-words font-bold text-slate-200 ${big ? "text-sm" : "text-xs"}`}>{h.title}</p>
         <p className="text-[11px] text-slate-600">{jDate(h.date)}</p>
