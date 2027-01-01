@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CONTACT_INFO, FAQS, fa } from "../lib/data";
+import { mailto, useSiteSettings } from "../lib/site";
 import { useStore } from "../lib/store";
 import { ApiError } from "../lib/api";
 import { submitContact } from "../lib/notifications";
@@ -9,6 +10,9 @@ import {
 
 export default function Contact() {
   const { user } = useStore();
+  /* نشانی ایمیل تماس از تنظیمات عمومی سایت می‌آید (site.contactEmail)؛ مقدار ثابت فقط پشتیبان است */
+  const site = useSiteSettings();
+  const contactEmail = site.contactEmail || CONTACT_INFO.email;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
@@ -108,17 +112,21 @@ export default function Contact() {
           {/* اطلاعات تماس */}
           <div className="space-y-4">
             {[
-              { ic: <IcPhone className="h-5 w-5" />, t: "تلفن پشتیبانی", v: CONTACT_INFO.phone, d: "پاسخ‌گویی فوری در ساعات کاری" },
-              { ic: <IcMail className="h-5 w-5" />, t: "ایمیل", v: CONTACT_INFO.email, d: "برای مکاتبات رسمی و همکاری" },
-              { ic: <IcPin className="h-5 w-5" />, t: "نشانی", v: CONTACT_INFO.address, d: "مشاوره‌های حضوری اینجا برگزار می‌شود" },
-              { ic: <IcClock className="h-5 w-5" />, t: "ساعات کاری", v: CONTACT_INFO.hours, d: "کلاس‌های آنلاین تا ۱۱ شب" },
+              { ic: <IcPhone className="h-5 w-5" />, t: "تلفن پشتیبانی", v: CONTACT_INFO.phone, d: "پاسخ‌گویی فوری در ساعات کاری", href: undefined },
+              { ic: <IcMail className="h-5 w-5" />, t: "ایمیل", v: contactEmail, d: "برای مکاتبات رسمی و همکاری", href: mailto(contactEmail) },
+              { ic: <IcPin className="h-5 w-5" />, t: "نشانی", v: CONTACT_INFO.address, d: "مشاوره‌های حضوری اینجا برگزار می‌شود", href: undefined },
+              { ic: <IcClock className="h-5 w-5" />, t: "ساعات کاری", v: CONTACT_INFO.hours, d: "کلاس‌های آنلاین تا ۱۱ شب", href: undefined },
             ].map((x, i) => (
               <Reveal key={x.t} delay={i * 80}>
                 <div className="flex items-start gap-4 rounded-xl border border-slate-800 bg-ink2/70 p-5 transition hover:border-turq/40">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-turq/12 text-turq">{x.ic}</span>
                   <div>
                     <p className="text-xs font-bold text-slate-500">{x.t}</p>
-                    <p className="mt-0.5 font-black text-slate-100">{x.v}</p>
+                    {x.href ? (
+                      <a href={x.href} className="mt-0.5 block font-black text-slate-100 transition hover:text-turq">{x.v}</a>
+                    ) : (
+                      <p className="mt-0.5 font-black text-slate-100">{x.v}</p>
+                    )}
                     <p className="mt-1 text-xs text-slate-500">{x.d}</p>
                   </div>
                 </div>

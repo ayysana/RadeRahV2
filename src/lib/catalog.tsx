@@ -39,6 +39,7 @@ export const toSpecialCourse = (dto: CourseDto): SpecialCourse => ({
   certificate: dto.certificate,
   platform: dto.platform,
   link: dto.link,
+  hasLink: dto.hasLink,
   art: artKey(dto.art),
   intro: dto.intro,
   outcomes: dto.outcomes,

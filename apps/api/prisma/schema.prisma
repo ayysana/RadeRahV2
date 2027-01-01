@@ -298,10 +298,29 @@ model Course {
   enrollments  Enrollment[]
   spotLicences SpotLicence[]
   reviews      Review[]
+  autoTopics   AutoTopic[]
 
   @@index([categoryId, status, sortOrder])
   @@index([majorId, status])
   @@map("courses")
+}
+
+/// حوزهٔ آموزش خودرو در بخش «دوره‌های تخصصی خودرو» — تا زمان اتصال به یک دوره «به‌زودی» نمایش داده می‌شود
+model AutoTopic {
+  id        String   @id @db.VarChar(40) // slug: design
+  title     String   @db.VarChar(80)
+  desc      String   @db.VarChar(400)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  /// دورهٔ فعّالِ این حوزه (null = در حال توسعه / به‌زودی)؛ با حذف دوره، پیوند قطع می‌شود
+  courseId  String?  @db.VarChar(60)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  course Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@index([sortOrder])
+  @@map("auto_topics")
 }
 
 enum CourseItemKind {

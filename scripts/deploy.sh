@@ -3,7 +3,8 @@
 #   1) validates the environment file (required keys, no placeholders, no wildcard CORS)
 #   2) validates compose rendering, 3) backs up the database, 4) builds images (keeps rollback tags),
 #   5) pre-flights the API's own environment validation inside the freshly built image,
-#   6) runs migrations (prisma migrate deploy), 7) starts services and waits for readiness,
+#   6) runs migrations (prisma migrate deploy) and the idempotent production seed (reference
+#      content + the four reference educational packages into object storage), 7) starts services and waits for readiness,
 #   8) runs the HTTP smoke checks, 9) the object-storage smoke inside the api container
 #      (put → get → presigned download through S3_PUBLIC_ENDPOINT → delete). Never removes volumes, never drops data.
 #
@@ -75,6 +76,13 @@ docker run --rm --env-file "$ENV_FILE" -e NODE_ENV=production \
 log "starting data services and running migrations"
 compose up -d postgres redis garage
 compose run --rm migrate
+# Reference content (new branches/topics, the four educational packages → object storage) is inserted
+# once by natural key and never overwrites staff edits. Not fatal: a storage hiccup here must not
+# stop the deploy — the same command can be re-run later (docs/deployment.md §5).
+log "reference content seed (idempotent; reference files → object storage)"
+if ! compose run --rm -e SEED_MODE=production migrate node --import tsx prisma/seed.ts; then
+  warn "reference seed did not complete — new reference files/branches may be missing; re-run: compose ... run --rm -e SEED_MODE=production migrate node --import tsx prisma/seed.ts"
+fi
 log "starting application"
 compose up -d --remove-orphans api web
 

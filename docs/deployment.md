@@ -141,6 +141,18 @@ docker compose ... run --rm -e SEED_MODE=production migrate node --import tsx pr
 ```
 Development-only seed data is refused with `NODE_ENV=production`.
 
+Since the content update of 2026-12-31 `scripts/deploy.sh` runs the second command itself right after
+`migrate deploy` (non-fatal: a failure is reported and can be re-run). It matters because new reference
+content is delivered by the seed, not by migrations: the two extra reference branches and the contact e-mail
+are covered by the migration, while **the four educational packages** (ZIP bundles bundled in the api image)
+and the automotive topics are written by the seed — the packages straight into object storage (S3
+credentials from `.env.prod`), from where `GET /files/:id/download` serves them. With Garage reachable on the
+private network this needs no extra step; the files survive re-deploys because the bucket is a volume.
+
+Roomit: once the real Roomit domain is confirmed, add `ROOMIT_ALLOWED_HOSTS=<host>` to `.env.prod` so that
+only links on that host can be stored for a course and handed to enrolled learners. Until real links are
+stored in the admin panel, the site shows «به‌زودی» for every class link.
+
 ### First administrator (no default password exists)
 
 ```bash

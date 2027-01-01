@@ -79,8 +79,15 @@ Roles and permissions: `packages/shared` (`ROLE_PERMISSIONS`, `hasPermission`, `
 | `GET` | `/courses/:id` | `CourseDto`. Only published courses for the public; a staff session with `content.read` may read drafts. `404` otherwise. |
 | `GET` | `/courses/:id/reviews?page&pageSize` | **Approved** reviews only (`ReviewDto[]` + `meta`). |
 
-`CourseDto = { id, majorId, catId, title, hours, instructor, instructorBio, provider, certificate, platform, link, art, intro, outcomes[], audience[], price, status, publishedAt, ratingAvg, ratingCount, studentCount, enrollment? }`.
+`CourseDto = { id, majorId, catId, title, hours, instructor, instructorBio, provider, certificate, platform, link, hasLink, art, intro, outcomes[], audience[], price, status, publishedAt, ratingAvg, ratingCount, studentCount, enrollment? }`.
 `ratingAvg` / `ratingCount` aggregate **approved** reviews only; `studentCount` counts active enrolments; `enrollment = { status, progressPct }` is present only for a signed-in student in `GET /courses/:id`.
+
+**Roomit link privacy (content update 2026-12-31).** `link` — the course's Roomit classroom URL — is empty in
+every public response (`/catalog`, `/search`, anonymous `/courses/:id`, `/auto-topics`). It is filled only for
+(a) staff responses (`/content/courses`, staff reads of `/courses/:id`) and (b) the signed-in learner's own
+`ACTIVE`/`COMPLETED` enrolment (`/courses/:id`, `/me/enrollments`). In both cases the link must also pass the
+deployment's host allow-list `ROOMIT_ALLOWED_HOSTS` (legacy data is not trusted on read). `hasLink` tells
+everyone whether a link is stored (the UI shows «به‌زودی» until it is) without ever carrying the URL.
 
 ### Student (session kind `STUDENT` unless noted)
 
@@ -88,6 +95,7 @@ Roles and permissions: `packages/shared` (`ROLE_PERMISSIONS`, `hasPermission`, `
 | --- | --- | --- | --- |
 | `POST` | `/courses/:id/enroll` | `{}` | `EnrollmentDto`. Idempotent for an active enrolment. `402 PAYMENT_REQUIRED` for a priced course (free courses enrol directly; paid courses wait for checkout in Phase 5). |
 | `DELETE` | `/me/enrollments/:courseId` | – | `{ cancelled }`. A `PAYMENT`-source enrolment cannot be cancelled here (`409`). |
+| `GET` | `/courses/:id/classroom` | – | `ClassroomDto { courseId, platform, url }` — the enrolled learner's way into the online class (Roomit). Requires an **ACTIVE or COMPLETED** enrolment (`403` otherwise, e.g. after cancelling); `404` for unknown/unpublished courses; staff sessions are refused (`403`, student route). `url` is `null` until staff store the link (UI: «به‌زودی»), and `null` too when a stored link does not pass `ROOMIT_ALLOWED_HOSTS`. |
 | `GET` | `/me/enrollments` | – | `EnrollmentDto[]` (any session kind) with nested `items: CourseItemProgressDto[]`. |
 | `GET` | `/me/overview` | – | `OverviewDto { enrollments, completed, avgProgress, reviews, pendingReviews, recent[] }`. |
 | `PUT` | `/me/items/:itemId/progress` | `{ positionSec }` (0…72 000) | `{ progressPct, completed, itemCompleted }`. Must be enrolled in the item's course (`403`). **The server decides completion** (see Phase 3 below for the presence rule): position is clamped to `durationSec + 15`, an item completes only when the reported position is credible (`≤ durationSec + 60`) **and** `≥ 90 %` of the duration; `completedAt` is permanent. An enrolment becomes `COMPLETED` when every published item is completed. |
@@ -154,11 +162,15 @@ plain array (all items, published or not).
 
 ## Phase 4 — Files library, object storage and articles CMS
 
-Two storage back-ends behind one contract (`StorageService`): an S3-compatible service (`STORAGE_DRIVER=s3`,
-required in production) and an in-memory driver for development and tests (refused in production). Files are
-either **stored** by us (uploaded bytes) or **external** links (`externalUrl`). The four real magazine
-articles of the approved design live in `articles` (seeded verbatim, published) and are managed through the
-CMS below.
+Three storage back-ends behind one contract (`StorageService`): an S3-compatible service
+(`STORAGE_DRIVER=s3`, required in production), a **local directory** driver (`local`, for development on a
+machine without an object store — `STORAGE_LOCAL_DIR`; refused in production) and an in-memory driver for
+tests (refused in production). Files are either **stored** by us (uploaded bytes) or **external** links
+(`externalUrl`). The four real magazine articles of the approved design live in `articles` (seeded verbatim,
+published) and are managed through the CMS below. **The four real educational packages** (ZIP article bundles,
+`apps/api/prisma/seed/educational-files/`) are seeded as stored `files` rows through the same storage service
+and downloaded through `GET /files/:id/download` like any upload — byte-for-byte the originals (`sha256`
+registered in `prisma/seed/reference-files.ts` and verified before storing).
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
@@ -175,6 +187,20 @@ CMS below.
 The web app reads `GET /files` and `GET /articles` through `src/lib/store.tsx` (`refreshLibrary`) and fetches
 the article body with `GET /articles/:id` when a reader opens an article; the admin panel's "فایل‌ها" and
 "مقالات" tabs call the staff routes above (upload uses `uploadRaw` with the browser `File`'s bytes).
+
+## Content update 2026-12-31 — «دوره‌های تخصصی خودرو» (automotive topics)
+
+The topics of the home page's automotive section and `/auto` live in `auto_topics` (staff-managed). A topic
+opens a course only while its linked course is visible (published, active parents); otherwise the site shows
+«به‌زودی».
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/auto-topics` | public | `AutoTopicDto[]` — active topics in `sortOrder` order. `course = { id, title, majorId, catId, hasLink }` only when the linked course is live, else `null`. |
+| `GET` | `/content/auto-topics` | `content.read` | Every topic (inactive ones too) — the admin panel list. |
+| `POST` | `/content/auto-topics` | `content.manage` | `autoTopicUpsertSchema { id (slug), title 2–80, desc? ≤ 400, sortOrder?, isActive?, courseId? }` → `AutoTopicDto`. `409` on an existing id, `404` for an unknown `courseId`. |
+| `PATCH` | `/content/auto-topics/:id` | `content.manage` | Same fields partially; `courseId: null` unlinks the course (back to «به‌زودی»). |
+| `DELETE` | `/content/auto-topics/:id` | `content.manage` | `{ deleted: true }`. |
 
 ## Phase 5 — wallet, orders, gateway payments and invoices
 

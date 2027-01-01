@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import type { ReviewDto } from "@raderah/shared";
+import type { ClassroomDto, ReviewDto } from "@raderah/shared";
 import { safeUrl } from "../lib/safeUrl";
 import { coursePath } from "../lib/courses";
+import { useClassroom } from "../lib/roomit";
 import { fa, money } from "../lib/data";
 import { useStore } from "../lib/store";
 import { api } from "../lib/api";
 import {
   Avatar, CourseArt, Crumbs, IcArrow, IcBolt, IcCap, IcCheck, IcClock, IcCog,
-  IcHeadset, IcLock, IcShield, IcUsers, IcWallet, MAJOR_ICONS, OpenBadge, Reveal,
+  IcCalendar, IcHeadset, IcLock, IcShield, IcUsers, IcWallet, MAJOR_ICONS, OpenBadge, Reveal,
   SectionHead, SoonBadge, Stars,
 } from "../lib/ui";
 import CourseCard from "../components/CourseCard";
@@ -312,6 +313,11 @@ export function CoursePage() {
   }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const c = courses.find((x) => x.id === courseId);
+  const enrolled = !!user && !!c && user.enrolled.includes(c.id);
+  /* لینک ورود به کلاس در رومیت فقط برای ثبت‌نام‌شدهٔ فعال از سرور می‌آید (GET courses/:id/classroom) —
+     هرگز از کاتالوگ عمومی. تا ثبت لینک، null می‌ماند و «به‌زودی» نمایش داده می‌شود.
+     (هوک‌ها قبل از هر return زودهنگام صدا زده می‌شوند تا ترتیب آن‌ها ثابت بماند) */
+  const classroom = useClassroom(c?.id, enrolled);
 
   /* اگر نشانی با جایگاه واقعی دوره فرق داشت، به نشانی درست هدایت کن */
   if (c && (c.majorId !== majorId || c.catId !== catId))
@@ -321,7 +327,6 @@ export function CoursePage() {
   const cat = getCat(major, c?.catId);
   if (!c || !major || !cat) return <Missing msg="دوره‌ای با این نشانی پیدا نشد!" />;
 
-  const enrolled = !!user && user.enrolled.includes(c.id);
   const r = { avg: c.ratingAvg, count: c.ratingCount };
   const myReview = user ? myReviews.find((x) => x.courseId === c.id) : undefined;
   const others = courses.filter((x) => x.id !== c.id);
@@ -329,22 +334,22 @@ export function CoursePage() {
   const onRegister = async () => {
     if (!user) { toast("برای ثبت‌نام اول وارد حساب شو.", "info"); nav("/login"); return; }
     if (enrolled) {
-      // the course link is stored server-side and validated http(s); safeUrl is the browser-side gate
-      const link = safeUrl(c.link);
-      if (link) window.open(link, "_blank", "noopener");
+      // the link is stored server-side and validated http(s); safeUrl is the browser-side gate
+      if (classroom.url) window.open(classroom.url, "_blank", "noopener");
       return;
     }
     if (c.price > 0) { nav(`/checkout?course=${encodeURIComponent(c.id)}`); return; } // پرداخت (فاز ۵)
     setBusy(true);
     const err = await enroll(c.id);
+    if (err) { setBusy(false); toast(err, "err"); return; }
+    // fresh enrolment → the classroom endpoint is allowed now; one link for the toast and the tab
+    const link = await api<ClassroomDto>(`courses/${encodeURIComponent(c.id)}/classroom`).then((cl) => safeUrl(cl.url ?? "")).catch(() => null);
     setBusy(false);
-    if (err) { toast(err, "err"); return; }
     toast(
-      c.link
+      link
         ? "ثبت‌نامت انجام شد! صفحهٔ کلاس در رومیت باز شد. 🎓"
         : "ثبت‌نامت ثبت شد و دوره به «دوره‌های من» اضافه شد. 🎓",
     );
-    const link = safeUrl(c.link);
     if (link) window.open(link, "_blank", "noopener");
   };
 
@@ -584,31 +589,39 @@ export function CoursePage() {
 
                 <ul className="mt-5 space-y-3 border-t border-slate-800 pt-5 text-sm">
                   {[
-                    { l: "هزینهٔ دوره", v: c.price > 0 ? money(c.price) : "رایگان", ic: <IcWallet className="h-4 w-4" /> },
+                    /* قیمت فقط وقتی در پایگاه داده ثبت شده باشد نمایش داده می‌شود؛ ۰ = هنوز اعلام نشده («به‌زودی») و ثبت‌نام مستقیم */
+                    { l: "هزینهٔ دوره", v: c.price > 0 ? money(c.price) : "به‌زودی", ic: <IcWallet className="h-4 w-4" />, soon: c.price <= 0 },
                     { l: "مدت دوره", v: `${fa(c.hours)} ساعت`, ic: <IcClock className="h-4 w-4" /> },
+                    { l: "زمان شروع و برنامهٔ جلسات", v: "به‌زودی", ic: <IcCalendar className="h-4 w-4" />, soon: true },
                     { l: "مدرس", v: c.instructor, ic: <IcCap className="h-4 w-4" /> },
                     { l: "ارائه‌دهنده", v: c.provider, ic: <IcShield className="h-4 w-4" /> },
                     { l: "پلتفرم برگزاری", v: c.platform, ic: <IcHeadset className="h-4 w-4" /> },
                     { l: "مدرک", v: c.certificate, ic: <IcCheck className="h-4 w-4" /> },
+                    { l: "وضعیت ثبت‌نام", v: "باز است", ic: <IcCheck className="h-4 w-4" />, open: true },
                   ].map((x) => (
                     <li key={x.l} className="flex items-start justify-between gap-3">
                       <span className="flex shrink-0 items-center gap-1.5 text-slate-500">{x.ic}{x.l}</span>
-                      <span className="text-left font-bold text-slate-200">{x.v}</span>
+                      <span className={`text-left font-bold ${"soon" in x && x.soon ? "text-slate-500" : "open" in x && x.open ? "text-turq" : "text-slate-200"}`}>{x.v}</span>
                     </li>
                   ))}
                 </ul>
 
                 {enrolled ? (
                   <div className="mt-5 space-y-3">
-                    {c.link ? (
-                      <a href={safeUrl(c.link)} target="_blank" rel="noreferrer" className="btn-turq w-full justify-center py-3 text-base">
-                        ورود به کلاس در رومیت
+                    {/* ورود به کلاس: لینک فقط برای ثبت‌نام‌شدهٔ فعال از سرور می‌آید؛ تا آن زمان «به‌زودی» */}
+                    {classroom.url ? (
+                      <a href={classroom.url} target="_blank" rel="noopener noreferrer" className="btn-turq w-full justify-center py-3 text-base">
+                        ورود به کلاس در {c.platform}
                         <IcArrow className="h-5 w-5" />
                       </a>
                     ) : (
                       <div className="rounded-xl border border-turq/40 bg-turq/10 p-4 text-center">
                         <p className="flex items-center justify-center gap-2 font-black text-turq"><IcCheck className="h-5 w-5" /> ثبت‌نام شدی!</p>
-                        <p className="mt-1.5 text-xs leading-6 text-slate-400">لینک ورود به کلاس در رومیت به‌زودی همین‌جا قرار می‌گیرد.</p>
+                        <p className="mt-1.5 flex items-center justify-center gap-2 text-xs leading-6 text-slate-400">
+                          {classroom.status === "loading"
+                            ? "در حال بررسی لینک کلاس…"
+                            : <>لینک ورود به کلاس در {c.platform}: <span className="font-black text-saff">به‌زودی</span></>}
+                        </p>
                       </div>
                     )}
                     <Link to={`${coursePath(c)}/watch`} className="btn-turq w-full justify-center py-3 text-base">
@@ -628,7 +641,7 @@ export function CoursePage() {
 
                 <p className="mt-3 text-center text-xs leading-6 text-slate-500">
                   ثبت‌نام نهایی و برگزاری دوره روی پلتفرم {c.platform} انجام می‌شود.
-                  {!c.link && " لینک مستقیم کلاس به‌زودی همین‌جا فعال می‌شود."}
+                  {!c.hasLink && " لینک ورود به کلاس: به‌زودی."}
                 </p>
               </div>
             </Reveal>

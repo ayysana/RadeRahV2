@@ -36,6 +36,13 @@ export class LearningController {
     return ok(await this.learning.enroll(user.userId, params.id, requestInfo(req)));
   }
 
+  /** Roomit classroom link of an enrolled course (null url = «به‌زودی»); never part of any public response */
+  @Kinds("STUDENT")
+  @Get("courses/:id/classroom")
+  async classroom(@Param(zodPipe(courseParamsSchema)) params: { id: string }, @CurrentUser() user: PrincipalUser) {
+    return ok(await this.learning.classroom(user.userId, params.id));
+  }
+
   @Kinds("STUDENT")
   @Delete("me/enrollments/:id")
   async cancel(
